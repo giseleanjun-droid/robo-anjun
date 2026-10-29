@@ -3,10 +3,11 @@ name: Robo Anjun SRM
 on:
   schedule:
     # Horario em UTC (Brasilia = UTC-3). Minuto 17 de proposito: no minuto 00 o GitHub atrasa ou pula.
-    # Rodada completa (~50 min) 1x/dia + rodada curta so de BACKLOG (~13 min), para caber
-    # nos 2.000 minutos/mes gratis do repositorio privado (~1.900 min/mes).
-    - cron: "17 7 * * *"   # 04h17: SLA + BACKLOG (completa)
-    - cron: "17 18 * * *"  # 15h17: so BACKLOG
+    # Rodada completa (~45 min) 1x/dia + rodadas curtas so de BACKLOG (~9 min), para caber
+    # nos 2.000 minutos/mes gratis do repositorio privado (~1.930 min/mes).
+    - cron: "17 7 * * *"     # 04h17 todo dia: SLA + BACKLOG (completa)
+    - cron: "17 18 * * *"    # 15h17 todo dia: so BACKLOG
+    - cron: "17 22 * * 1-5"  # 19h17 seg a sex: so BACKLOG
   workflow_dispatch:
     inputs:
       estados:
@@ -27,7 +28,7 @@ jobs:
     env:
       TZ: America/Sao_Paulo
       ESTADOS: ${{ github.event.inputs.estados || 'AC MS MT TO RO GO DF' }}
-      TIPOS: ${{ github.event.inputs.tipos || (github.event.schedule == '17 18 * * *' && 'BACKLOG') || 'SLA BACKLOG' }}
+      TIPOS: ${{ github.event.inputs.tipos || (github.event.schedule && github.event.schedule != '17 7 * * *' && 'BACKLOG') || 'SLA BACKLOG' }}
       SRM_SESSAO: /tmp/segredos/SRM.json
       DRIVE_TOKEN: /tmp/segredos/token_drive.json
       ALERTA_REMETENTE: ${{ secrets.ALERTA_REMETENTE }}
