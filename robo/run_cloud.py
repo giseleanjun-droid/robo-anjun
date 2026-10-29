@@ -42,6 +42,7 @@ from drive_api import atualizar_planilha
 
 TODOS = ["AC", "MS", "MT", "TO", "RO", "GO", "DF"]
 ESTADOS = os.environ.get("ESTADOS", " ".join(TODOS)).split()
+TIPOS = os.environ.get("TIPOS", "SLA BACKLOG").upper().split()   # "BACKLOG" = rodada curta (so backlog)
 PASTA_SLA = os.environ.get("PASTA_SLA", "1TbyGzripz0UWUOeLjuy0qbyVToOt3uyi")          # 1. SLA.../3. BD_GO/Bases Consolidadas
 PASTA_BACKLOG = os.environ.get("PASTA_BACKLOG", "1e4QlZxBpgg-Oh4nd6-jKnBJDbwMn4Xry")  # 2 . BACKLOG.../Bases Consolidadas
 TEMP = Path(os.environ.get("PASTA_DOWNLOADS") or tempfile.mkdtemp(prefix="srm_"))
@@ -137,7 +138,7 @@ def backlog(srm, uf):
 
 
 def main():
-    log(f"RODADA NUVEM (API) - estados: {' '.join(ESTADOS)}")
+    log(f"RODADA NUVEM (API) - {' + '.join(TIPOS)} - estados: {' '.join(ESTADOS)}")
     try:
         srm = SRM(log=log)
         if not srm.sessao_ok():
@@ -162,6 +163,8 @@ def main():
     try:
         for uf in ESTADOS:
             for nome, fn in (("SLA", sla), ("BACKLOG", backlog)):
+                if nome not in TIPOS:
+                    continue
                 try:
                     r = fn(srm, uf)
                     if nome == "BACKLOG" and r is not None:
@@ -178,7 +181,7 @@ def main():
         sys.exit(2)
 
     # BD_GERAL so com a rodada completa (senao ficaria faltando estado)
-    if set(TODOS) <= set(ESTADOS) and not any(f.startswith("BACKLOG/") for f in falhas):
+    if "BACKLOG" in TIPOS and set(TODOS) <= set(ESTADOS) and not any(f.startswith("BACKLOG/") for f in falhas):
         try:
             geral = pd.concat([backlogs[u] for u in TODOS if u in backlogs], ignore_index=True)
             gravar(geral, PASTA_BACKLOG, "BD_GERAL")
