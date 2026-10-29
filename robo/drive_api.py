@@ -34,9 +34,16 @@ def _svc():
         token = Path(os.environ.get("DRIVE_TOKEN", Path(__file__).with_name("token_drive.json")))
         if not token.exists():
             raise FileNotFoundError(f"token do Drive nao encontrado: {token} (rode autorizar_drive.py)")
-        cred = Credentials.from_authorized_user_file(str(token), SCOPES)
-        if not cred.valid:
-            cred.refresh(Request())
+        import json
+        if json.loads(token.read_text(encoding="utf-8")).get("type") == "service_account":
+            # Conta de servico: nao vence. So enxerga as pastas compartilhadas com ela e so
+            # ATUALIZA planilhas que ja existem (conta de servico nao tem espaco para criar arquivo).
+            from google.oauth2 import service_account
+            cred = service_account.Credentials.from_service_account_file(str(token), scopes=SCOPES)
+        else:
+            cred = Credentials.from_authorized_user_file(str(token), SCOPES)
+            if not cred.valid:
+                cred.refresh(Request())
         _servico = build("drive", "v3", credentials=cred, cache_discovery=False)
     return _servico
 
