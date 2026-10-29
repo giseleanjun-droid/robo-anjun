@@ -39,6 +39,7 @@ from API.srm_api import (SRM, SessaoExpirada, ErroSRM, TEMPO_ESTIMADO_ENTREGA, T
                          STATUS_BACKLOG, exportar_periodo)
 from FUNCTIONS.enxugar import enxugar_bd
 from drive_api import atualizar_planilha
+import evolucao_mensal
 
 TODOS = ["AC", "MS", "MT", "TO", "RO", "GO", "DF"]
 ESTADOS = os.environ.get("ESTADOS", " ".join(TODOS)).split()
@@ -109,6 +110,7 @@ def limpar_temp(prefixo):
 # Varios estados numa exportacao so (cada exportacao tem ~40-50s fixos de fila no SRM).
 # GO e DF ficam sozinhos no SLA: tem 300-400 mil linhas cada e juntos dariam timeout.
 GRUPOS_SLA = [["AC", "MS", "MT", "TO", "RO"], ["GO"], ["DF"]]
+RESUMOS_MES = []   # evolucao mensal do mes atual, um resumo por estado
 
 
 def fmt(n):
@@ -145,10 +147,15 @@ def sla(srm, grupo):
         return
     partes = separar_por_uf(ler(arquivos), grupo)
     limpar_temp("SLA")
+    hoje = dt.date.today()
     for uf, bruto in partes.items():
         if bruto.empty:
             log(f"SLA {uf}: sem dados no periodo - planilha mantida como estava")
             continue
+        try:   # evolucao mensal do mes atual (com embarcador): calculada aqui, publicada no fim
+            RESUMOS_MES.append(evolucao_mensal.resumo(bruto, hoje.year, hoje.month, uf, "atual"))
+        except Exception as e:
+            log(f"   [EVOLUCAO] {uf}: {e}")
         df, resumo = enxugar_bd(bruto)
         log(f"SLA {uf}: {resumo}")
         gravar(df, PASTA_SLA, f"BD_{uf}")
@@ -238,6 +245,18 @@ def main():
         except Exception as e:
             log(f"[ERRO] BD_GERAL: {e}")
             falhas.append("BD_GERAL")
+
+    # evolucao mensal: so quando a rodada tem todos os estados (senao o mes ficaria incompleto)
+    if RESUMOS_MES and set(TODOS) <= set(ESTADOS):
+        try:
+            import drive_api
+            from google.auth.transport.requests import AuthorizedSession
+            svc = drive_api._svc()
+            evolucao_mensal.atualizar(svc, AuthorizedSession(svc._http.credentials), PASTA_SLA,
+                                      atualizar_planilha, atuais=RESUMOS_MES, log=log)
+        except Exception as e:
+            log(f"[ERRO] EVOLUCAO MENSAL: {e}")
+            falhas.append("EVOLUCAO")
 
     if falhas:
         log("FIM COM FALHAS: " + ", ".join(falhas))

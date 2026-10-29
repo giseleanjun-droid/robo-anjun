@@ -9,3 +9,4 @@ __pycache__/
 logs/
 *.xlsx
 conta_servico.json
+robo/historico_saida/

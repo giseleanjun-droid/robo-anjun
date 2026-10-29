@@ -1,0 +1,425 @@
+# -*- coding: utf-8 -*-
+"""
+evolucao_mensal.py - evolucao mes a mes do ano (SLA Anjun, SLA Base, volume) por estado e por base.
+
+Fontes:
+  - meses fechados: pastas "1. Janeiro" ... dentro de "Bases Consolidadas" do SLA (BD_<UF> de cada mes)
+  - mes atual: os BDs que o robo acabou de baixar (ou os BD_<UF> da raiz da pasta)
+Saidas (na pasta "Bases Consolidadas" do SLA; criadas uma vez pelo criar_planilhas_evolucao.py):
+  - "_EVOLUCAO_MENSAL_DADOS"  : tabela longa (cache; meses fechados nao sao recalculados)
+  - "📈 EVOLUÇÃO MENSAL"       : planilha visual (estados x meses, bases x meses, graficos)
+
+Regras (iguais ao Codigo.gs da Matriz):
+  SLA Anjun = pacotes com "Horario em que deve ser entregue" no mes (sem devolvidos);
+              no prazo = entregue/assinado com "Tempo de Assinatura" <= prazo.
+  SLA Base  = "Horario de entrega solicitado" no mes (vazio: entrada + dias da cidade, padrao 2).
+"""
+import io
+import re
+import datetime as dt
+
+import pandas as pd
+
+MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto",
+         "Setembro", "Outubro", "Novembro", "Dezembro"]
+NOME_DADOS = "_EVOLUCAO_MENSAL_DADOS"
+NOME_VISUAL = "📈 EVOLUÇÃO MENSAL"
+COLS = ["ano", "mes", "uf", "base", "embarcador", "pacotes", "no_prazo", "pacotes_base", "no_prazo_base",
+        "entregues", "recebidos", "chegou_vencido", "fonte", "atualizado"]
+NUM = ["pacotes", "no_prazo", "pacotes_base", "no_prazo_base", "entregues", "recebidos", "chegou_vencido"]
+
+# Mesmas regras do Embarcadores.gs (EMB_CONFIG.REGRAS): 1a coluna que casar vence.
+REGRAS_EMB = [
+    ("SHEIN", r"SHEIN"), ("TIKTOK", r"TIK\s*[-_]?\s*TOK"), ("KWAI", r"KWAI"), ("TEMU", r"TEMU"),
+    ("SHOPEE", r"SHOPEE"), ("MERCADO LIVRE", r"MERCADO\s*LIVRE|MERCADOLIVRE"), ("AMAZON", r"AMAZON"),
+    ("ALIEXPRESS", r"ALI\s*EXPRESS|ALIBABA|HANGYU[\s_-]*AE|[（(]AE(?![A-Z])"), ("C&A", r"^(C&A|C&_|CEA)"),
+    ("CASAS BAHIA", r"CASAS\s*BAHIA"), ("MAGALU", r"MAGALU|MAGAZINE\s*LUIZA"),
+]
+MAX_EMB = 15   # por estado/mes; o resto vira OUTROS
+
+
+def _limpo(s):
+    import unicodedata
+    s = s.astype("string").fillna("").map(lambda v: unicodedata.normalize("NFD", v))
+    return s.str.replace(r"[̀-ͯ]", "", regex=True).str.upper().str.replace(r"\s+", " ", regex=True).str.strip()
+
+
+def embarcador(df):
+    """Nome do embarcador por linha (SHEIN, TIKTOK...). Sem as colunas no BD: 'N/D'."""
+    c1 = _limpo(_col(df, "nomedocliente"))
+    c2 = _limpo(_col(df, "nomedoclientemerchant"))
+    if (c1 == "").all() and (c2 == "").all():
+        return pd.Series("N/D", index=df.index, dtype="string")
+    out = pd.Series(pd.NA, index=df.index, dtype="string")
+    for col in (c1, c2):
+        for nome, rx in REGRAS_EMB:
+            out[out.isna() & col.str.contains(rx, regex=True)] = nome
+    resto = out.isna()
+    out[resto] = c1[resto].where(c1[resto] != "", c2[resto]).str[:40].replace("", "N/D")
+    return out
+PASTA_MIME = "application/vnd.google-apps.folder"
+PLANILHA_MIME = "application/vnd.google-apps.spreadsheet"
+
+
+def _norm(c):
+    import unicodedata
+    c = unicodedata.normalize("NFD", str(c).lower())
+    return "".join(ch for ch in c if ch.isascii() and ch.isalnum())
+
+
+def _col(df, *nomes):
+    m = {_norm(c): c for c in df.columns}
+    for n in nomes:
+        if n in m:
+            return df[m[n]]
+    for n in nomes:   # 'contem' (ex.: "Tempo de entrada  no ponto" com espaco duplo)
+        for k, c in m.items():
+            if n in k:
+                return df[c]
+    return pd.Series([None] * len(df), index=df.index)
+
+
+def _data(s):
+    s = s.astype("string").str.strip()
+    iso = pd.to_datetime(s, format="%Y-%m-%d %H:%M:%S", errors="coerce")
+    falta = iso.isna() & s.notna() & (s != "")
+    if falta.any():
+        iso[falta] = pd.to_datetime(s[falta], dayfirst=True, errors="coerce")
+    return iso
+
+
+def resumo(df, ano, mes, uf, fonte):
+    """Uma linha por base: indicadores do mes 'mes/ano' a partir de um BD de SLA."""
+    base = _col(df, "pontoresponsavel").astype("string").str.strip().str.upper().fillna("N/D")
+    status = _col(df, "statusdopacote").astype("string").str.lower().fillna("")
+    prazo = _data(_col(df, "horarioemquedeveserentregue"))
+    prazo_b = _data(_col(df, "horariodeentregasolicitado"))
+    entrada = _data(_col(df, "tempodeentradanoponto", "tempodeentrada"))
+    entrega = _data(_col(df, "tempodeassinatura"))
+    ult = _data(_col(df, "ultimodataderastreio"))
+    cidade = _col(df, "cidadedodestinatario").astype("string").str.upper().fillna("N/D")
+
+    entregue = status.str.contains("entregue|assinado", regex=True)
+    devolvido = status.str.contains("devolvido|cancelado|retorna|insucesso", regex=True)
+    entrega = entrega.where(entrega.notna() | ~entregue, ult)
+
+    # SLA Base vazio: entrada + dias mais comuns da cidade (aprendidos do proprio BD), senao 2
+    dias = ((prazo_b - entrada).dt.total_seconds() / 86400).round()
+    ok = dias.notna() & (dias > 0)
+    moda = pd.DataFrame({"c": cidade[ok], "d": dias[ok]}).groupby("c")["d"].agg(lambda x: x.mode().iloc[0]) \
+        if ok.any() else pd.Series(dtype=float)
+    estim = entrada + pd.to_timedelta(cidade.map(moda).fillna(2), unit="D")
+    prazo_b = prazo_b.fillna(estim)
+
+    no_mes = lambda d: (d.dt.year == ano) & (d.dt.month == mes)
+    a = no_mes(prazo) & ~devolvido
+    b = no_mes(prazo_b) & ~devolvido
+    emb = embarcador(df)
+    t = pd.DataFrame({
+        "base": base,
+        "embarcador": emb,
+        "pacotes": a,
+        "no_prazo": a & entregue & (entrega <= prazo),
+        "pacotes_base": b,
+        "no_prazo_base": b & entregue & (entrega <= prazo_b),
+        "entregues": entregue & no_mes(entrega),
+        "recebidos": no_mes(entrada),
+        "chegou_vencido": a & (entrada > prazo),
+    })
+    # embarcadores pequenos viram OUTROS (mantem a tabela enxuta)
+    vol = t.loc[t["pacotes"], "embarcador"].value_counts()
+    grandes = set(vol.index[:MAX_EMB]) | {"SHEIN", "TIKTOK"}
+    t["embarcador"] = t["embarcador"].where(t["embarcador"].isin(grandes), "OUTROS")
+    g = t.groupby(["base", "embarcador"]).sum(numeric_only=True).reset_index()
+    g = g[(g["pacotes"] > 0) | (g["recebidos"] > 0) | (g["entregues"] > 0)]
+    g.insert(0, "uf", uf)
+    g.insert(0, "mes", mes)
+    g.insert(0, "ano", ano)
+    g["fonte"] = fonte
+    g["atualizado"] = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+    return g[COLS]
+
+
+# ---------------------------------------------------------------- Drive
+def _filhos(svc, pasta, q=""):
+    r = svc.files().list(q=f"'{pasta}' in parents and trashed = false {q}", pageSize=200,
+                         fields="files(id,name,mimeType,modifiedTime)",
+                         supportsAllDrives=True, includeItemsFromAllDrives=True).execute()
+    return r.get("files", [])
+
+
+def ler_planilha(sessao, file_id):
+    r = sessao.get(f"https://docs.google.com/spreadsheets/d/{file_id}/export?format=csv", timeout=600)
+    r.raise_for_status()
+    return pd.read_csv(io.BytesIO(r.content), dtype=str, keep_default_na=False, na_values=[""])
+
+
+def fontes_mensais(svc, pasta_sla):
+    """[(ano, mes, uf, file_id, modifiedTime)] das pastas '1. Janeiro' ... do ano atual."""
+    ano = dt.date.today().year
+    out = []
+    for p in _filhos(svc, pasta_sla, f"and mimeType = '{PASTA_MIME}'"):
+        m = re.match(r"\s*(\d{1,2})\s*\.", p["name"])
+        if not m or not 1 <= int(m.group(1)) <= 12:
+            continue
+        mes = int(m.group(1))
+        for f in _filhos(svc, p["id"], f"and mimeType = '{PLANILHA_MIME}'"):
+            u = re.search(r"BD[_ -]?([A-Z]{2})\s*$", f["name"])
+            if u:
+                out.append((ano, mes, u.group(1), f["id"], f["modifiedTime"]))
+    return out
+
+
+def _achar(svc, pasta, nome):
+    f = _filhos(svc, pasta, f"and name = '{nome}' and mimeType = '{PLANILHA_MIME}'")
+    return f[0]["id"] if f else None
+
+
+# ---------------------------------------------------------------- planilha visual
+def montar_xlsx(dados, caminho):
+    from openpyxl import Workbook
+    from openpyxl.chart import LineChart, Reference
+    from openpyxl.formatting.rule import CellIsRule
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    d = dados.copy()
+    for c in NUM:
+        d[c] = pd.to_numeric(d[c], errors="coerce").fillna(0)
+    meses = sorted(d["mes"].astype(int).unique())
+    rot = [MESES[m - 1][:3].upper() for m in meses]
+    cab_fill = PatternFill("solid", fgColor="202124")
+    branco = Font(color="FFFFFF", bold=True)
+    verde, amarelo, vermelho = (PatternFill("solid", fgColor=c) for c in ("D9EAD3", "FFF2CC", "F4CCCC"))
+
+    def semaforo(ws, rng):
+        ws.conditional_formatting.add(rng, CellIsRule(operator="greaterThanOrEqual", formula=["0.98"], fill=verde))
+        ws.conditional_formatting.add(rng, CellIsRule(operator="between", formula=["0.85", "0.9799"], fill=amarelo))
+        ws.conditional_formatting.add(rng, CellIsRule(operator="lessThan", formula=["0.85"], fill=vermelho))
+
+    def bloco(ws, linha, titulo, chaves, tab, num, den, fmt):
+        ws.cell(linha, 1, titulo).font = Font(bold=True, size=12)
+        linha += 1
+        for j, v in enumerate([tab.index.name or ""] + rot + (["ANO"] if den else ["TOTAL"]), 1):
+            c = ws.cell(linha, j, v)
+            c.fill, c.font, c.alignment = cab_fill, branco, Alignment(horizontal="center")
+        ini = linha + 1
+        for k in chaves:
+            linha += 1
+            ws.cell(linha, 1, k).font = Font(bold=True)
+            for j, m in enumerate(meses, 2):
+                n = num.get((k, m), 0)
+                v = (n / den[(k, m)] if den.get((k, m)) else None) if den else n
+                ws.cell(linha, j, v).number_format = fmt
+            tot_n = sum(num.get((k, m), 0) for m in meses)
+            tot = (tot_n / sum(den.get((k, m), 0) for m in meses) if sum(den.get((k, m), 0) for m in meses) else None) if den else tot_n
+            c = ws.cell(linha, len(meses) + 2, tot)
+            c.number_format, c.font = fmt, Font(bold=True)
+        if den:
+            semaforo(ws, f"B{ini}:{get_column_letter(len(meses) + 2)}{linha}")
+        return linha + 2, ini
+
+    wb = Workbook()
+    # --- ESTADOS (inclui REGIONAL = soma de todos)
+    ws = wb.active
+    ws.title = "ESTADOS"
+    r = d.copy()
+    r["uf"] = "REGIONAL"
+    t2 = pd.concat([d, r])
+    est = {c: t2.groupby(["uf", "mes"])[c].sum().to_dict() for c in NUM}
+    ufs = sorted(d["uf"].unique()) + ["REGIONAL"]
+    tab = pd.DataFrame(index=pd.Index([], name="ESTADO"))
+    ws.cell(1, 1, f"EVOLUÇÃO MENSAL {d['ano'].max()} — atualizado {dt.datetime.now():%d/%m/%Y %H:%M} · meta 98%").font = Font(bold=True, size=14)
+    linha = 3
+    linha, ini_sla = bloco(ws, linha, "SLA ANJUN %", ufs, tab, est["no_prazo"], est["pacotes"], "0.0%")
+    linha, _ = bloco(ws, linha, "SLA BASE %", ufs, tab, est["no_prazo_base"], est["pacotes_base"], "0.0%")
+    linha, _ = bloco(ws, linha, "PACOTES (SLA ANJUN)", ufs, tab, est["pacotes"], None, "#,##0")
+    linha, _ = bloco(ws, linha, "ENTREGUES", ufs, tab, est["entregues"], None, "#,##0")
+    linha, _ = bloco(ws, linha, "CHEGOU VENCIDO NA BASE", ufs, tab, est["chegou_vencido"], None, "#,##0")
+    ws.column_dimensions["A"].width = 16
+    for j in range(2, len(meses) + 3):
+        ws.column_dimensions[get_column_letter(j)].width = 10
+    ws.freeze_panes = "B3"
+
+    # grafico SLA Anjun por estado
+    ch = LineChart()
+    ch.title, ch.y_axis.title, ch.height, ch.width = "SLA Anjun % por estado", "SLA", 9, 22
+    ch.y_axis.number_format = "0%"
+    dados_ref = Reference(ws, min_col=1, max_col=len(meses) + 1, min_row=ini_sla, max_row=ini_sla + len(ufs) - 1)
+    ch.add_data(dados_ref, from_rows=True, titles_from_data=True)
+    ch.set_categories(Reference(ws, min_col=2, max_col=len(meses) + 1, min_row=ini_sla - 1))
+    ws.add_chart(ch, f"{get_column_letter(len(meses) + 4)}3")
+
+    # --- BASES (ordenadas por estado; SLA + volume)
+    wb2 = wb.create_sheet("BASES")
+    bs = {c: d.groupby(["base", "mes"])[c].sum().to_dict() for c in NUM}
+    uf_base = d.groupby("base")["uf"].first()
+    vol = d.groupby("base")["pacotes"].sum()
+    bases = sorted(uf_base.index, key=lambda b: (uf_base[b], -vol.get(b, 0)))
+    wb2.cell(1, 1, "SLA ANJUN % POR BASE (meta 98%) — clique no filtro da coluna A para escolher o estado").font = Font(bold=True, size=12)
+    cab = ["BASE", "UF"] + rot + ["ANO", "Δ ÚLT. MÊS", "PACOTES ANO"]
+    for j, v in enumerate(cab, 1):
+        c = wb2.cell(3, j, v)
+        c.fill, c.font, c.alignment = cab_fill, branco, Alignment(horizontal="center")
+    li = 3
+    for b in bases:
+        li += 1
+        wb2.cell(li, 1, b).font = Font(bold=True)
+        wb2.cell(li, 2, uf_base[b])
+        vals = []
+        for j, m in enumerate(meses, 3):
+            p = bs["pacotes"].get((b, m), 0)
+            v = bs["no_prazo"].get((b, m), 0) / p if p else None
+            vals.append(v)
+            wb2.cell(li, j, v).number_format = "0.0%"
+        tp = sum(bs["pacotes"].get((b, m), 0) for m in meses)
+        wb2.cell(li, len(meses) + 3, sum(bs["no_prazo"].get((b, m), 0) for m in meses) / tp if tp else None).number_format = "0.0%"
+        ult = [v for v in vals if v is not None]
+        wb2.cell(li, len(meses) + 4, (ult[-1] - ult[-2]) if len(ult) >= 2 else None).number_format = "+0.0%;-0.0%;0.0%"
+        wb2.cell(li, len(meses) + 5, tp).number_format = "#,##0"
+    semaforo(wb2, f"C4:{get_column_letter(len(meses) + 3)}{li}")
+    wb2.auto_filter.ref = f"A3:{get_column_letter(len(cab))}{li}"
+    wb2.freeze_panes = "C4"
+    wb2.column_dimensions["A"].width = 14
+    for j in range(2, len(cab) + 1):
+        wb2.column_dimensions[get_column_letter(j)].width = 10
+
+    # --- BASES SLA BASE
+    wb3 = wb.create_sheet("BASES SLA BASE")
+    for j, v in enumerate(["BASE", "UF"] + rot + ["ANO"], 1):
+        c = wb3.cell(1, j, v)
+        c.fill, c.font = cab_fill, branco
+    li = 1
+    for b in bases:
+        li += 1
+        wb3.cell(li, 1, b).font = Font(bold=True)
+        wb3.cell(li, 2, uf_base[b])
+        for j, m in enumerate(meses, 3):
+            p = bs["pacotes_base"].get((b, m), 0)
+            wb3.cell(li, j, bs["no_prazo_base"].get((b, m), 0) / p if p else None).number_format = "0.0%"
+        tp = sum(bs["pacotes_base"].get((b, m), 0) for m in meses)
+        wb3.cell(li, len(meses) + 3, sum(bs["no_prazo_base"].get((b, m), 0) for m in meses) / tp if tp else None).number_format = "0.0%"
+    semaforo(wb3, f"C2:{get_column_letter(len(meses) + 3)}{li}")
+    wb3.auto_filter.ref = f"A1:{get_column_letter(len(meses) + 3)}{li}"
+    wb3.freeze_panes = "C2"
+
+    # --- EMBARCADORES (regional e por estado): SLA Anjun % e volume por mes
+    tem_emb = (d["embarcador"].fillna("N/D") != "N/D")
+    we = wb.create_sheet("EMBARCADORES")
+    we.cell(1, 1, "SLA ANJUN % POR EMBARCADOR — meses sem o nome do cliente no BD aparecem vazios").font = Font(bold=True, size=12)
+    cab = ["UF", "EMBARCADOR"] + rot + ["ANO", "PACOTES ANO"]
+    for j, v in enumerate(cab, 1):
+        c = we.cell(3, j, v)
+        c.fill, c.font, c.alignment = cab_fill, branco, Alignment(horizontal="center")
+    de = d[tem_emb]
+    li = 3
+    if len(de):
+        reg = de.assign(uf="REGIONAL")
+        eg = pd.concat([reg, de]).groupby(["uf", "embarcador", "mes"])[["pacotes", "no_prazo"]].sum()
+        tot = eg.groupby(level=[0, 1])["pacotes"].sum()
+        ordem_uf = ["REGIONAL"] + sorted(de["uf"].unique())
+        for uf in ordem_uf:
+            embs = tot[uf].sort_values(ascending=False).index if uf in tot.index.get_level_values(0) else []
+            for e in embs:
+                li += 1
+                we.cell(li, 1, uf).font = Font(bold=uf == "REGIONAL")
+                we.cell(li, 2, e).font = Font(bold=e in ("SHEIN", "TIKTOK"))
+                for j, m in enumerate(meses, 3):
+                    p, n = (eg.loc[(uf, e, m)] if (uf, e, m) in eg.index else (0, 0))
+                    we.cell(li, j, n / p if p else None).number_format = "0.0%"
+                p_ano = tot[(uf, e)]
+                n_ano = eg.loc[(uf, e)]["no_prazo"].sum()
+                we.cell(li, len(meses) + 3, n_ano / p_ano if p_ano else None).number_format = "0.0%"
+                we.cell(li, len(meses) + 4, int(p_ano)).number_format = "#,##0"
+        semaforo(we, f"C4:{get_column_letter(len(meses) + 3)}{li}")
+    we.auto_filter.ref = f"A3:{get_column_letter(len(cab))}{max(li, 4)}"
+    we.freeze_panes = "C4"
+    we.column_dimensions["B"].width = 22
+
+    # --- DADOS (tabela longa, para tabela dinamica)
+    wb4 = wb.create_sheet("DADOS")
+    saida = d.copy()
+    saida["mes_nome"] = saida["mes"].astype(int).map(lambda m: MESES[m - 1])
+    saida["sla_anjun"] = saida["no_prazo"] / saida["pacotes"].where(saida["pacotes"] > 0)
+    saida["sla_base"] = saida["no_prazo_base"] / saida["pacotes_base"].where(saida["pacotes_base"] > 0)
+    cols = ["ano", "mes", "mes_nome", "uf", "base", "embarcador", "pacotes", "no_prazo", "sla_anjun",
+            "pacotes_base", "no_prazo_base", "sla_base", "entregues", "recebidos", "chegou_vencido"]
+    wb4.append(cols)
+    for row in saida.sort_values(["ano", "mes", "uf", "base"])[cols].itertuples(index=False):
+        wb4.append([None if (v is pd.NA or v is None or (isinstance(v, float) and pd.isna(v))) else v for v in row])
+    wb4.auto_filter.ref = f"A1:{get_column_letter(len(cols))}{wb4.max_row}"
+    wb.save(caminho)
+
+
+# ---------------------------------------------------------------- orquestracao
+def carregar_cache(svc, sessao, pasta_sla, log=print):
+    cache = pd.DataFrame(columns=COLS)
+    id_dados = _achar(svc, pasta_sla, NOME_DADOS)   # 1a vez: nao existe (precisa da conta da Gisele para criar)
+    if id_dados:
+        try:
+            lido = ler_planilha(sessao, id_dados)
+            if len(lido):
+                for c in COLS:
+                    if c not in lido.columns:
+                        lido[c] = "N/D" if c == "embarcador" else None
+                cache = lido[COLS]
+        except Exception as e:
+            log(f"   [EVOLUCAO] cache ilegivel ({e}) - recalculando tudo")
+    for c in ("ano", "mes"):
+        cache[c] = pd.to_numeric(cache[c], errors="coerce")
+    return cache
+
+
+def publicar(pasta_sla, enviar, cache, novos, log=print):
+    """Troca no cache os (ano, mes, uf) recalculados e regrava as 2 planilhas."""
+    import tempfile
+    from pathlib import Path
+    tmpdir = Path(tempfile.gettempdir())
+    novo = pd.concat(novos, ignore_index=True)
+    novo["ano"], novo["mes"] = novo["ano"].astype(int), novo["mes"].astype(int)
+    chaves = set(zip(novo["ano"], novo["mes"], novo["uf"]))
+    manter = cache[[(int(a), int(m), u) not in chaves for a, m, u in cache[["ano", "mes", "uf"]].itertuples(index=False)]] if len(cache) else cache
+    dados = pd.concat([manter, novo], ignore_index=True)
+    dados = dados[dados["ano"].astype(int) == dados["ano"].astype(int).max()]
+    t1 = tmpdir / "evolucao_dados.xlsx"
+    dados[COLS].to_excel(t1, index=False)
+    enviar(t1, pasta_sla, NOME_DADOS)
+    t2 = tmpdir / "evolucao_mensal.xlsx"
+    montar_xlsx(dados, t2)
+    enviar(t2, pasta_sla, NOME_VISUAL)
+    t1.unlink(missing_ok=True)
+    t2.unlink(missing_ok=True)
+    log(f"   [EVOLUCAO] {len(dados)} linhas (meses: {sorted(int(m) for m in dados['mes'].unique())})")
+
+
+def atualizar(svc, sessao, pasta_sla, enviar, atuais=None, log=print):
+    """
+    Rodada diaria: recalcula o mes atual e completa meses que faltam (pelas pastas mensais).
+    enviar: drive_api.atualizar_planilha(caminho_xlsx, pasta, nome).
+    atuais: [resumo(...) do mes atual] ja calculados pelo robo. None = le os BD_<UF> da raiz.
+    """
+    hoje = dt.date.today()
+    cache = carregar_cache(svc, sessao, pasta_sla, log)
+    novos = []
+    # meses fechados: nunca sobrescreve o que veio do SRM; pasta so se ainda nao tem ou se mudou
+    feitos = {(int(a), int(m), u): str(f) for a, m, u, f in cache[["ano", "mes", "uf", "fonte"]].itertuples(index=False)} if len(cache) else {}
+    for ano, mes, uf, fid, mod in fontes_mensais(svc, pasta_sla):
+        if (ano, mes) == (hoje.year, hoje.month):
+            continue
+        f = feitos.get((ano, mes, uf), "")
+        if f.startswith("srm") or f == f"pasta:{fid}:{mod}":
+            continue
+        log(f"   [EVOLUCAO] {MESES[mes - 1]} {uf} (pasta do mes)")
+        novos.append(resumo(ler_planilha(sessao, fid), ano, mes, uf, f"pasta:{fid}:{mod}"))
+    # mes atual: resumos ja calculados pelo robo (atuais) ou lidos dos BD_<UF> da raiz
+    if atuais:
+        novos.extend(atuais)
+    else:
+        for f in _filhos(svc, pasta_sla, f"and mimeType = '{PLANILHA_MIME}'"):
+            u = re.fullmatch(r"BD_([A-Z]{2})", f["name"].strip())
+            if u:
+                novos.append(resumo(ler_planilha(sessao, f["id"]), hoje.year, hoje.month, u.group(1), "atual"))
+    if not novos:
+        log("   [EVOLUCAO] nada novo")
+        return
+    publicar(pasta_sla, enviar, cache, novos, log)
