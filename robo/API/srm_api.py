@@ -1,0 +1,216 @@
+# -*- coding: utf-8 -*-
+"""
+srm_api.py - fala direto com a API interna do SRM Anjun (sem abrir navegador).
+
+Usa o mesmo login salvo pelo LOGIN.py (CONTA/SRM.json): o token fica em
+localStorage "anjun-user" -> "token" e vai no cabeçalho "token" de cada chamada.
+
+Fluxo da exportação (o mesmo que a tela faz):
+  1. /admin/package/pageQuery   -> conta quantos pacotes o filtro traz
+  2. /admin/package/exportAll   -> pede o Excel (fica na fila de exportação)
+  3. /admin/excelTask/page      -> acompanha a fila até aparecer o link do arquivo
+  4. GET fileUrl                -> baixa o .xlsx
+"""
+import json
+import os
+import time
+import datetime as dt
+from pathlib import Path
+
+import requests
+
+BASE_URL = "https://newsupplier.anjunexpress.com"
+SESSION_FILE = Path(os.environ.get("SRM_SESSAO") or Path(__file__).resolve().parent.parent / "CONTA" / "SRM.json")
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36")
+
+# searchTimeType: qual data o filtro usa (menu "Tempo de Criação" da tela)
+TEMPO_ENTRADA_PONTO = 1          # "Tempo de entrada no ponto"   -> storageStartTime/EndTime
+TEMPO_ESTIMADO_ENTREGA = 5       # "Tempo Estimado de Entrega"   -> expectedDeliveredStartTime/EndTime
+CAMPOS_DATA = {
+    TEMPO_ENTRADA_PONTO: ("storageStartTime", "storageEndTime"),
+    TEMPO_ESTIMADO_ENTREGA: ("expectedDeliveredStartTime", "expectedDeliveredEndTime"),
+}
+
+# packageStatus: códigos da combobox "Status do Pacote"
+# Aguardando entrada=0, Aguardando entrega=2, Em rota=3, Anormal=9, Pocote armazenado=29
+STATUS_BACKLOG = [2, 3, 9, 29, 0]
+
+
+class SessaoExpirada(Exception):
+    """O token do SRM.json não vale mais: rode OUTROS/LOGIN.py de novo."""
+
+
+class ErroSRM(Exception):
+    pass
+
+
+def ler_token(session_file=SESSION_FILE):
+    if not Path(session_file).exists():
+        raise SessaoExpirada(f"sessao nao encontrada em {session_file}")
+    estado = json.loads(Path(session_file).read_text(encoding="utf-8"))
+    for origem in estado.get("origins", []):
+        if "anjunexpress.com" not in origem.get("origin", ""):
+            continue
+        for item in origem.get("localStorage", []):
+            if item["name"] == "anjun-user":
+                token = json.loads(item["value"]).get("token")
+                if token:
+                    return token
+    raise SessaoExpirada("token nao encontrado no SRM.json (faça o login de novo)")
+
+
+def filtro_pacotes(estado, inicio, fim, tipo_tempo, status=None):
+    """Monta o 'params' igual ao que a tela 'Consulta de pacotes' envia."""
+    campo_ini, campo_fim = CAMPOS_DATA[tipo_tempo]
+    return {
+        "type": 0, "searchTimeType": tipo_tempo, "number": "",
+        "packageStatus": status, "consigneeId": None, "delivererId": None,
+        "siteIdList": [], "receiveStateList": [estado],
+        "reason": "", "problemType": "", "problemTypeSub": "", "claimsState": "",
+        "processingResult": "", "businessModel": "", "customerIds": None, "merchantIds": None,
+        "receiveName": "", "receiveZipcode": "", "invoiceAccessKey": "", "orderType": 0,
+        "waybillNumberList": [],
+        campo_ini: f"{inicio} 00:00:00",
+        campo_fim: f"{fim} 23:59:59",
+    }
+
+
+class SRM:
+    def __init__(self, session_file=SESSION_FILE, log=print):
+        self.log = log
+        self.http = requests.Session()
+        self.http.headers.update({
+            "token": ler_token(session_file),
+            "accept": "application/json, text/plain, */*",
+            # sem "pu" (português) o exportAll responde 500
+            "accept-language": "pu",
+            "content-type": "application/json",
+            "origin": BASE_URL,
+            "referer": BASE_URL + "/",
+            "user-agent": UA,
+        })
+
+    def _post(self, caminho, corpo, timeout=180):
+        r = self.http.post(BASE_URL + caminho, json=corpo, timeout=timeout)
+        if r.status_code in (401, 403):
+            raise SessaoExpirada(f"HTTP {r.status_code} em {caminho}")
+        if r.status_code >= 500 or r.status_code == 504:
+            raise ErroSRM(f"HTTP {r.status_code} em {caminho}")
+        dados = r.json()
+        code = dados.get("code")
+        if code in (401, 403) or "login" in str(dados.get("msg", "")).lower():
+            raise SessaoExpirada(f"{caminho}: {dados.get('msg')}")
+        if code != 200:
+            raise ErroSRM(f"{caminho}: code={code} msg={dados.get('msg')}")
+        return dados.get("data")
+
+    def sessao_ok(self):
+        """True/False = o SRM respondeu (sessão vale ou não). Sem resposta: ErroSRM (site fora do ar)."""
+        ultimo = None
+        for tentativa in range(3):
+            try:
+                r = self.http.get(BASE_URL + "/user/pm/account/getUserInfo", timeout=60)
+                break
+            except requests.RequestException as e:
+                ultimo = e
+                time.sleep(30 * (tentativa + 1))
+        else:
+            raise ErroSRM(f"SRM fora do ar / sem resposta: {ultimo}")
+        if r.status_code >= 500:
+            raise ErroSRM(f"SRM com erro HTTP {r.status_code}")
+        try:
+            return r.status_code == 200 and r.json().get("code") == 200
+        except ValueError:
+            return False
+
+    def contar(self, params):
+        dados = self._post("/admin/package/pageQuery",
+                           {"pageNumber": 1, "pageSize": 1, "params": params})
+        return int(dados.get("total") or 0)
+
+    def _tarefas(self):
+        dados = self._post("/admin/excelTask/page", {
+            "pageNumber": 1, "pageSize": 50,
+            "params": {"startTimeBegin": "", "startTimeEnd": "", "taskTab": "today"},
+        }, timeout=60)
+        return dados.get("records") or []
+
+    def exportar(self, params, destino, timeout_min=20):
+        """
+        Pede a exportação e baixa o .xlsx em 'destino'.
+        Retorna True (baixou) ou "SEM_DADOS". Levanta ErroSRM se a tarefa falhar.
+        """
+        antes = {t["id"] for t in self._tarefas()}
+        self._post("/admin/package/exportAll", {"params": params})
+
+        limite = time.time() + timeout_min * 60
+        espera = 2
+        while time.time() < limite:
+            time.sleep(espera)
+            espera = min(espera + 1, 10)
+            novas = [t for t in self._tarefas() if t["id"] not in antes]
+            if not novas:
+                continue
+            tarefa = max(novas, key=lambda t: t["id"])
+            if tarefa.get("isFailed"):
+                msg = tarefa.get("failedMessage") or ""
+                if "Não há dados" in msg or "nao ha dados" in msg.lower():
+                    return "SEM_DADOS"
+                raise ErroSRM(f"exportacao falhou: {msg}")
+            if tarefa.get("fileUrl"):
+                self._baixar(tarefa["fileUrl"], destino)
+                self.log(f"   [API] {tarefa.get('successCount')} linhas -> {Path(destino).name}")
+                return True
+        raise ErroSRM(f"tempo limite de {timeout_min} min esperando a exportacao")
+
+    def _baixar(self, url, destino):
+        destino = Path(destino)
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        tmp = destino.with_suffix(".part")
+        with requests.get(url, stream=True, timeout=600) as r:
+            r.raise_for_status()
+            with open(tmp, "wb") as f:
+                for bloco in r.iter_content(1 << 20):
+                    f.write(bloco)
+        tmp.replace(destino)
+
+
+def dividir_periodo(inicio, fim, partes):
+    """Divide [inicio, fim] (YYYY-MM-DD) em N pedaços sem sobreposição."""
+    ini, fim_d = dt.date.fromisoformat(inicio), dt.date.fromisoformat(fim)
+    dias = (fim_d - ini).days + 1
+    partes = max(1, min(partes, dias))
+    tam = dias // partes
+    saida = []
+    for i in range(partes):
+        a = ini + dt.timedelta(days=i * tam)
+        b = fim_d if i == partes - 1 else ini + dt.timedelta(days=(i + 1) * tam - 1)
+        saida.append((a.isoformat(), b.isoformat()))
+    return saida
+
+
+def exportar_periodo(srm, estado, inicio, fim, tipo_tempo, pasta_temp, prefixo, status=None):
+    """
+    Exporta um período; se o SRM der timeout/erro, divide ao meio e tenta de novo
+    (mesma ideia do backfill do robô antigo). Devolve a lista de arquivos baixados.
+    """
+    params = filtro_pacotes(estado, inicio, fim, tipo_tempo, status)
+    srm.log(f"   [API] {estado} {inicio} a {fim}")
+    try:
+        if srm.contar(params) == 0:
+            srm.log("   [AVISO] SRM: nao ha dados neste periodo.")
+            return []
+        destino = Path(pasta_temp) / f"{prefixo}_{estado}_{inicio}_{fim}.xlsx"
+        res = srm.exportar(params, destino)
+        return [] if res == "SEM_DADOS" else [destino]
+    except SessaoExpirada:
+        raise
+    except (ErroSRM, requests.RequestException) as e:
+        if inicio == fim:
+            raise ErroSRM(f"{estado} {inicio}: {e}")
+        srm.log(f"   [AVISO] {e} -> dividindo o periodo")
+        arquivos = []
+        for a, b in dividir_periodo(inicio, fim, 2):
+            arquivos += exportar_periodo(srm, estado, a, b, tipo_tempo, pasta_temp, prefixo, status)
+        return arquivos

@@ -1,0 +1,172 @@
+# -*- coding: utf-8 -*-
+"""
+drive_api.py - envia arquivos para o "Meu Drive" pela API do Google Drive.
+
+Substitui o shutil.copy para G:\\Meu Drive\\... (que so existe no notebook).
+
+- Autentica com o token da SUA conta Google (gerado uma vez por autorizar_drive.py).
+- Anda pelas pastas pelo nome ("1. SLA_.../3. BD_GO/Bases Consolidadas"), criando se faltar.
+- Se ja existir um arquivo com o mesmo nome na pasta, ATUALIZA o conteudo (mesmo ID,
+  entao links, IMPORTRANGE e Apps Script que apontam para o arquivo continuam funcionando).
+
+Variavel de ambiente:
+  DRIVE_TOKEN = caminho do token_drive.json  (padrao: ./token_drive.json)
+"""
+import os
+import time
+from pathlib import Path
+
+SCOPES = ["https://www.googleapis.com/auth/drive"]
+PASTA_MIME = "application/vnd.google-apps.folder"
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+_servico = None
+_cache_pastas = {}
+
+
+def _svc():
+    global _servico
+    if _servico is None:
+        from google.oauth2.credentials import Credentials
+        from google.auth.transport.requests import Request
+        from googleapiclient.discovery import build
+
+        token = Path(os.environ.get("DRIVE_TOKEN", Path(__file__).with_name("token_drive.json")))
+        if not token.exists():
+            raise FileNotFoundError(f"token do Drive nao encontrado: {token} (rode autorizar_drive.py)")
+        cred = Credentials.from_authorized_user_file(str(token), SCOPES)
+        if not cred.valid:
+            cred.refresh(Request())
+        _servico = build("drive", "v3", credentials=cred, cache_discovery=False)
+    return _servico
+
+
+def _esc(nome: str) -> str:
+    return nome.replace("\\", "\\\\").replace("'", "\\'")
+
+
+ATALHO_MIME = "application/vnd.google-apps.shortcut"
+
+
+def _filho(svc, pai_id: str, nome: str, pasta: bool):
+    """id do item 'nome' dentro de pai_id. Para pastas, aceita tambem ATALHO para pasta
+    (pastas compartilhadas com voce aparecem assim no Meu Drive)."""
+    if pasta:
+        tipo = f"(mimeType = '{PASTA_MIME}' or mimeType = '{ATALHO_MIME}')"
+    else:
+        tipo = f"mimeType != '{PASTA_MIME}' and mimeType != '{ATALHO_MIME}'"
+    q = f"'{pai_id}' in parents and name = '{_esc(nome)}' and trashed = false and {tipo}"
+    r = svc.files().list(q=q, fields="files(id,mimeType,shortcutDetails)",
+                         orderBy="modifiedTime desc", pageSize=10, spaces="drive",
+                         supportsAllDrives=True, includeItemsFromAllDrives=True).execute()
+    for f in r.get("files", []):
+        if f["mimeType"] == ATALHO_MIME:
+            det = f.get("shortcutDetails", {})
+            if det.get("targetMimeType") == PASTA_MIME:
+                return det["targetId"]
+            continue
+        return f["id"]
+    return None
+
+
+def pasta_id(caminho: str) -> str:
+    """'A/B/C' dentro do Meu Drive -> id da pasta C (cria o que faltar)."""
+    caminho = caminho.replace("\\", "/").strip("/")
+    if caminho in _cache_pastas:
+        return _cache_pastas[caminho]
+    svc = _svc()
+    atual = "root"
+    for parte in [p for p in caminho.split("/") if p.strip()]:
+        achado = _filho(svc, atual, parte, pasta=True)
+        if not achado:
+            print(f"   [DRIVE] criando pasta '{parte}'")
+            achado = svc.files().create(
+                body={"name": parte, "mimeType": PASTA_MIME, "parents": [atual]},
+                fields="id", supportsAllDrives=True).execute()["id"]
+        atual = achado
+    _cache_pastas[caminho] = atual
+    return atual
+
+
+def enviar_para_drive(arquivo, caminho_pasta: str, tentativas: int = 4) -> str:
+    """Envia/atualiza 'arquivo' dentro de 'Meu Drive/<caminho_pasta>'. Retorna o id do arquivo."""
+    from googleapiclient.http import MediaFileUpload
+
+    arquivo = Path(arquivo)
+    if not arquivo.exists() or arquivo.stat().st_size == 0:
+        raise ValueError(f"arquivo vazio ou inexistente: {arquivo}")
+
+    ultimo_erro = None
+    for n in range(1, tentativas + 1):
+        try:
+            svc = _svc()
+            pai = pasta_id(caminho_pasta)
+            existente = _filho(svc, pai, arquivo.name, pasta=False)
+            media = MediaFileUpload(str(arquivo), mimetype=XLSX_MIME, resumable=True,
+                                    chunksize=16 * 1024 * 1024)
+            if existente:
+                req = svc.files().update(fileId=existente, media_body=media, fields="id",
+                                         supportsAllDrives=True)
+            else:
+                req = svc.files().create(body={"name": arquivo.name, "parents": [pai]},
+                                         media_body=media, fields="id", supportsAllDrives=True)
+            resp = None
+            while resp is None:
+                _, resp = req.next_chunk()
+            return resp["id"]
+        except Exception as e:  # rede instavel, 5xx, cota momentanea...
+            ultimo_erro = e
+            print(f"   [DRIVE] tentativa {n}/{tentativas} falhou: {e}")
+            time.sleep(10 * n)
+    raise RuntimeError(f"nao consegui enviar {arquivo.name} ao Drive: {ultimo_erro}")
+
+
+PLANILHA_MIME = "application/vnd.google-apps.spreadsheet"
+
+
+def atualizar_planilha(arquivo, pasta_id: str, nome: str, tentativas: int = 4) -> str:
+    """
+    Grava o .xlsx DIRETO numa Planilha Google chamada 'nome' dentro da pasta 'pasta_id'
+    (o Google converte no envio). Se a planilha ja existe, troca o conteudo dela (mesmo ID:
+    Apps Script, dashboards e links continuam funcionando). Nao deixa .xlsx no Drive.
+    """
+    from googleapiclient.http import MediaFileUpload
+
+    arquivo = Path(arquivo)
+    if not arquivo.exists() or arquivo.stat().st_size == 0:
+        raise ValueError(f"arquivo vazio ou inexistente: {arquivo}")
+
+    ultimo_erro = None
+    for n in range(1, tentativas + 1):
+        try:
+            svc = _svc()
+            q = (f"'{pasta_id}' in parents and name = '{_esc(nome)}' and trashed = false "
+                 f"and mimeType = '{PLANILHA_MIME}'")
+            achados = svc.files().list(q=q, fields="files(id)", orderBy="modifiedTime desc", pageSize=5,
+                                       supportsAllDrives=True, includeItemsFromAllDrives=True).execute()
+            existente = (achados.get("files") or [{}])[0].get("id")
+            media = MediaFileUpload(str(arquivo), mimetype=XLSX_MIME, resumable=True,
+                                    chunksize=16 * 1024 * 1024)
+            if existente:
+                req = svc.files().update(fileId=existente, media_body=media, fields="id",
+                                         supportsAllDrives=True)
+            else:
+                req = svc.files().create(body={"name": nome, "parents": [pasta_id], "mimeType": PLANILHA_MIME},
+                                         media_body=media, fields="id", supportsAllDrives=True)
+            resp = None
+            while resp is None:
+                _, resp = req.next_chunk()
+            return resp["id"]
+        except Exception as e:
+            ultimo_erro = e
+            print(f"   [DRIVE] tentativa {n}/{tentativas} falhou: {e}")
+            time.sleep(10 * n)
+    raise RuntimeError(f"nao consegui gravar a planilha {nome}: {ultimo_erro}")
+
+
+if __name__ == "__main__":
+    # teste rapido:  python drive_api.py  arquivo.xlsx  "Pasta/Subpasta"
+    import sys
+    if len(sys.argv) != 3:
+        sys.exit('uso: python drive_api.py ARQUIVO "Pasta/Subpasta"')
+    print("ok, id =", enviar_para_drive(sys.argv[1], sys.argv[2]))

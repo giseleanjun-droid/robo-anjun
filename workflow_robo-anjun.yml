@@ -1,0 +1,59 @@
+name: Robo Anjun SRM
+
+on:
+  schedule:
+    # Horario em UTC (Brasilia = UTC-3): 07h UTC = 04h, 13h UTC = 10h, 18h UTC = 15h
+    # (o GitHub pode atrasar alguns minutos em horario de pico)
+    - cron: "0 7,13,18 * * *"
+  workflow_dispatch:
+    inputs:
+      estados:
+        description: "Estados separados por espaco"
+        default: "AC MS MT TO RO GO DF"
+
+concurrency:
+  group: robo-anjun
+  cancel-in-progress: false
+
+jobs:
+  rodar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      TZ: America/Sao_Paulo
+      ESTADOS: ${{ github.event.inputs.estados || 'AC MS MT TO RO GO DF' }}
+      SRM_SESSAO: /tmp/segredos/SRM.json
+      DRIVE_TOKEN: /tmp/segredos/token_drive.json
+      ALERTA_REMETENTE: ${{ secrets.ALERTA_REMETENTE }}
+      ALERTA_SENHA: ${{ secrets.ALERTA_SENHA }}
+      ALERTA_PARA: ${{ secrets.ALERTA_PARA }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Instalar bibliotecas
+        run: pip install -r requirements.txt
+
+      - name: Preparar segredos
+        env:
+          SRM_JSON: ${{ secrets.SRM_JSON }}
+          DRIVE_TOKEN_JSON: ${{ secrets.DRIVE_TOKEN_JSON }}
+        run: |
+          mkdir -p /tmp/segredos
+          printf '%s' "$SRM_JSON" > /tmp/segredos/SRM.json
+          printf '%s' "$DRIVE_TOKEN_JSON" > /tmp/segredos/token_drive.json
+          chmod 600 /tmp/segredos/*
+          test -s /tmp/segredos/SRM.json || { echo "Segredo SRM_JSON vazio"; exit 1; }
+          test -s /tmp/segredos/token_drive.json || { echo "Segredo DRIVE_TOKEN_JSON vazio"; exit 1; }
+
+      - name: Rodar robo (API do SRM -> Planilhas Google)
+        working-directory: robo
+        run: python -u run_cloud.py
+
+      - name: Apagar segredos
+        if: always()
+        run: rm -rf /tmp/segredos

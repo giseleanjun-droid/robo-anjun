@@ -1,0 +1,10 @@
+# NUNCA subir segredos para o GitHub
+*.json
+!robo/**/*.json
+token_drive.json
+client_secret*.json
+SRM.json
+config.json
+__pycache__/
+logs/
+*.xlsx
