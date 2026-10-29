@@ -2,11 +2,11 @@ name: Robo Anjun SRM
 
 on:
   schedule:
-    # Horario em UTC (Brasilia = UTC-3). O GitHub pode atrasar alguns minutos.
+    # Horario em UTC (Brasilia = UTC-3). Minuto 17 de proposito: no minuto 00 o GitHub atrasa ou pula.
     # Rodada completa (~50 min) 1x/dia + rodada curta so de BACKLOG (~13 min), para caber
     # nos 2.000 minutos/mes gratis do repositorio privado (~1.900 min/mes).
-    - cron: "0 7 * * *"    # 04h: SLA + BACKLOG (completa)
-    - cron: "0 18 * * *"   # 15h: so BACKLOG
+    - cron: "17 7 * * *"   # 04h17: SLA + BACKLOG (completa)
+    - cron: "17 18 * * *"  # 15h17: so BACKLOG
   workflow_dispatch:
     inputs:
       estados:
@@ -27,7 +27,7 @@ jobs:
     env:
       TZ: America/Sao_Paulo
       ESTADOS: ${{ github.event.inputs.estados || 'AC MS MT TO RO GO DF' }}
-      TIPOS: ${{ github.event.inputs.tipos || (github.event.schedule == '0 18 * * *' && 'BACKLOG') || 'SLA BACKLOG' }}
+      TIPOS: ${{ github.event.inputs.tipos || (github.event.schedule == '17 18 * * *' && 'BACKLOG') || 'SLA BACKLOG' }}
       SRM_SESSAO: /tmp/segredos/SRM.json
       DRIVE_TOKEN: /tmp/segredos/token_drive.json
       ALERTA_REMETENTE: ${{ secrets.ALERTA_REMETENTE }}

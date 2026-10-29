@@ -1,0 +1,17 @@
+Perfeito, deu [OK]. Para fechar com certeza, vou disparar uma rodada curta na nuvem (Backlog AC) já usando a conta de serviço.
+
+Terminou tudo. Fiz um último teste na nuvem já com a conta de serviço: sessão do SRM ativa e Backlog AC gravado (2.117 linhas em 37 segundos), sem erros.
+
+Como fica a partir de agora
+04h: o GitHub busca SLA e Backlog dos 7 estados pela API do SRM e grava direto nas planilhas BD_*. Leva cerca de 50 minutos.
+15h: atualiza só o Backlog, em cerca de 13 minutos.
+Notebook: pode ficar desligado. Você não baixa nem converte nada.
+Autorização do Drive: a conta de serviço não vence mais.
+Avisos: se uma rodada falhar, o GitHub te manda e-mail. Se o SRM estiver fora do ar, o robô não mexe nas planilhas e tenta de novo no próximo horário.
+O que fica com você
+Quando chegar o e-mail de “sessão caiu”: dois cliques no atualizar_sessao.bat (pasta C:\GISELE\CODIGOS\NUVEM\github), resolver o reCAPTCHA e apertar ENTER.
+Gatilhos do Apps Script: Matriz e Lotes a partir das 06h, e os da tarde depois das 15h30. Lembre de aplicar a correção do avisoSeguro_ em cada Código.gs.
+Não apague nenhum BD_* das pastas “Bases Consolidadas”. O robô atualiza as planilhas que já existem, mas não cria planilha nova.
+Não compartilhe os arquivos conta_servico.json, token_drive.json e client_secret.json. Eles dão acesso ao seu Drive.
+
+O passo a passo completo está em CODIGOS\NUVEM\github\LEIA-ME.md, e o histórico das mudanças em CODIGOS\README.md. Amanhã, se quiser, me pergunte “como foi a rodada das 4h?” que eu confiro no GitHub.
