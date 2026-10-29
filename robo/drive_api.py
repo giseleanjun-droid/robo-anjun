@@ -130,7 +130,7 @@ def atualizar_planilha(arquivo, pasta_id: str, nome: str, tentativas: int = 4) -
     (o Google converte no envio). Se a planilha ja existe, troca o conteudo dela (mesmo ID:
     Apps Script, dashboards e links continuam funcionando). Nao deixa .xlsx no Drive.
     """
-    from googleapiclient.http import MediaFileUpload
+    from googleapiclient.http import MediaIoBaseUpload
 
     arquivo = Path(arquivo)
     if not arquivo.exists() or arquivo.stat().st_size == 0:
@@ -145,23 +145,26 @@ def atualizar_planilha(arquivo, pasta_id: str, nome: str, tentativas: int = 4) -
             achados = svc.files().list(q=q, fields="files(id)", orderBy="modifiedTime desc", pageSize=5,
                                        supportsAllDrives=True, includeItemsFromAllDrives=True).execute()
             existente = (achados.get("files") or [{}])[0].get("id")
-            media = MediaFileUpload(str(arquivo), mimetype=XLSX_MIME, resumable=True,
-                                    chunksize=16 * 1024 * 1024)
-            if existente:
-                req = svc.files().update(fileId=existente, media_body=media, fields="id",
-                                         supportsAllDrives=True)
-            else:
-                req = svc.files().create(body={"name": nome, "parents": [pasta_id], "mimeType": PLANILHA_MIME},
-                                         media_body=media, fields="id", supportsAllDrives=True)
-            resp = None
-            while resp is None:
-                _, resp = req.next_chunk()
-            return resp["id"]
+            with open(arquivo, "rb") as fh:   # fecha o arquivo no fim (no Windows, senao nao da para apagar)
+                return _enviar(svc, fh, existente, pasta_id, nome, MediaIoBaseUpload)
         except Exception as e:
             ultimo_erro = e
             print(f"   [DRIVE] tentativa {n}/{tentativas} falhou: {e}")
             time.sleep(10 * n)
     raise RuntimeError(f"nao consegui gravar a planilha {nome}: {ultimo_erro}")
+
+
+def _enviar(svc, fh, existente, pasta_id, nome, MediaIoBaseUpload):
+    media = MediaIoBaseUpload(fh, mimetype=XLSX_MIME, resumable=True, chunksize=16 * 1024 * 1024)
+    if existente:
+        req = svc.files().update(fileId=existente, media_body=media, fields="id", supportsAllDrives=True)
+    else:
+        req = svc.files().create(body={"name": nome, "parents": [pasta_id], "mimeType": PLANILHA_MIME},
+                                 media_body=media, fields="id", supportsAllDrives=True)
+    resp = None
+    while resp is None:
+        _, resp = req.next_chunk()
+    return resp["id"]
 
 
 if __name__ == "__main__":
