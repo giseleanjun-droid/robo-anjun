@@ -26,12 +26,33 @@ from run_cloud import GRUPOS_SLA, PASTA_SLA, TEMP, ler, limpar_temp, log, separa
 SAIDA = BASE / "historico_saida"
 
 
+def planilhas_do_mes(mes):
+    """{UF: (id, nome)} dos BD_<UF> (ou 'Copia de BD_<UF>') na pasta 'N. Mes' do SLA."""
+    import re
+    import drive_api
+    svc = drive_api._svc()
+    pastas = ev._filhos(svc, PASTA_SLA, f"and mimeType = '{ev.PASTA_MIME}'")
+    pasta = next((p for p in pastas if re.match(rf"\s*{mes}\s*\.", p["name"])), None)
+    if not pasta:
+        return None, {}
+    out = {}
+    for f in ev._filhos(svc, pasta["id"], f"and mimeType = '{ev.PLANILHA_MIME}'"):
+        u = re.search(r"BD[_ -]?([A-Z]{2})\s*$", f["name"])
+        if u:
+            out[u.group(1)] = f["name"]
+    return pasta["id"], out
+
+
 def exportar(ano_mes):
+    from drive_api import atualizar_planilha
+    from FUNCTIONS.enxugar import enxugar_bd
     ano, mes = (int(x) for x in ano_mes.split("-"))
     ini = f"{ano}-{mes:02d}-01"
     fim = f"{ano}-{mes:02d}-{calendar.monthrange(ano, mes)[1]:02d}"
     srm = SRM(log=log)
     SAIDA.mkdir(exist_ok=True)
+    pasta_mes, nomes = planilhas_do_mes(mes)
+    log(f"{ano_mes}: pasta do mes {'encontrada' if pasta_mes else 'NAO encontrada'} - BDs: {', '.join(sorted(nomes)) or '-'}")
     resumos = []
     for grupo in GRUPOS_SLA:
         t0 = time.time()
@@ -41,9 +62,21 @@ def exportar(ano_mes):
             log(f"{ano_mes} {'+'.join(grupo)}: sem dados")
             continue
         for uf, df in separar_por_uf(ler(arquivos), grupo).items():
-            if len(df):
-                resumos.append(ev.resumo(df, ano, mes, uf, f"srm:{time.strftime('%Y-%m-%d')}"))
-                log(f"{ano_mes} {uf}: {len(df):,} linhas".replace(",", "."))
+            if not len(df):
+                continue
+            resumos.append(ev.resumo(df, ano, mes, uf, f"srm:{time.strftime('%Y-%m-%d')}"))
+            log(f"{ano_mes} {uf}: {len(df):,} linhas".replace(",", "."))
+            # BD do mes na pasta "N. Mes": atualiza a planilha que ja existe (mesmo ID; versao antiga
+            # fica no historico de versoes do Google). Conta de servico nao cria arquivo novo.
+            if uf in nomes:
+                enx, info = enxugar_bd(df)
+                tmp = TEMP / f"MES_{uf}.xlsx"
+                enx.to_excel(tmp, index=False)
+                atualizar_planilha(tmp, pasta_mes, nomes[uf])
+                tmp.unlink(missing_ok=True)
+                log(f"{ano_mes} {uf}: '{nomes[uf]}' atualizado ({info})")
+            else:
+                log(f"{ano_mes} {uf}: [AVISO] sem BD_{uf} na pasta do mes - so o resumo foi salvo")
         limpar_temp("SLA")
         log(f"{ano_mes} {'+'.join(grupo)}: {time.time() - t0:.0f}s")
     if not resumos:
