@@ -106,35 +106,77 @@ def limpar_temp(prefixo):
         f.unlink(missing_ok=True)
 
 
-def sla(srm, uf):
+# Varios estados numa exportacao so (cada exportacao tem ~40-50s fixos de fila no SRM).
+# GO e DF ficam sozinhos no SLA: tem 300-400 mil linhas cada e juntos dariam timeout.
+GRUPOS_SLA = [["AC", "MS", "MT", "TO", "RO"], ["GO"], ["DF"]]
+
+
+def fmt(n):
+    return f"{n:,}".replace(",", ".")
+
+
+def separar_por_uf(df, ufs):
+    """Divide o export pela coluna 'Estado do Ponto' (ou pelo prefixo do 'Ponto Responsavel')."""
+    norm = {c: "".join(ch for ch in str(c).lower() if ch.isalnum()) for c in df.columns}
+    col_uf = next((c for c, n in norm.items() if n == "estadodoponto"), None)
+    col_base = next((c for c, n in norm.items() if n == "pontoresponsavel"), None)
+    uf = df[col_uf].astype(str).str.strip().str.upper() if col_uf is not None else None
+    if col_base is not None:
+        pelo_ponto = df[col_base].astype(str).str.strip().str.upper().str[:2]
+        uf = pelo_ponto if uf is None else uf.where(uf.isin(ufs), pelo_ponto)
+    if uf is None:
+        raise ValueError("export sem as colunas 'Estado do Ponto' e 'Ponto Responsavel'")
+    partes = {u: df[uf == u].reset_index(drop=True) for u in ufs}
+    sobra = len(df) - sum(len(p) for p in partes.values())
+    if sobra:
+        raise ValueError(f"{sobra} linha(s) sem estado reconhecido - nada gravado")
+    return partes
+
+
+def sla(srm, grupo):
+    """Uma exportacao para o grupo de estados -> uma planilha BD_<UF> por estado."""
     t0 = time.time()
-    limpar_temp(f"SLA_{uf}")
+    rotulo = "+".join(grupo)
+    limpar_temp("SLA")
     ini, fim = mes_atual()
-    arquivos = exportar_periodo(srm, uf, ini, fim, TEMPO_ESTIMADO_ENTREGA, TEMP, "SLA")
+    arquivos = exportar_periodo(srm, grupo, ini, fim, TEMPO_ESTIMADO_ENTREGA, TEMP, "SLA")
     if not arquivos:
-        log(f"SLA {uf}: sem dados no periodo - planilha mantida como estava")
+        log(f"SLA {rotulo}: sem dados no periodo - planilhas mantidas como estavam")
         return
-    df, resumo = enxugar_bd(ler(arquivos))
-    log(f"SLA {uf}: {resumo}")
-    gravar(df, PASTA_SLA, f"BD_{uf}")
-    limpar_temp(f"SLA_{uf}")
-    log(f"OK SLA {uf}: {len(df):,} linhas em {time.time() - t0:.0f}s".replace(",", "."))
+    partes = separar_por_uf(ler(arquivos), grupo)
+    limpar_temp("SLA")
+    for uf, bruto in partes.items():
+        if bruto.empty:
+            log(f"SLA {uf}: sem dados no periodo - planilha mantida como estava")
+            continue
+        df, resumo = enxugar_bd(bruto)
+        log(f"SLA {uf}: {resumo}")
+        gravar(df, PASTA_SLA, f"BD_{uf}")
+        log(f"OK SLA {uf}: {fmt(len(df))} linhas")
+    log(f"SLA {rotulo}: {time.time() - t0:.0f}s")
 
 
-def backlog(srm, uf):
+def backlog(srm, ufs):
+    """Uma exportacao por mes com todos os estados -> BD_<UF> por estado. Devolve o df inteiro."""
     t0 = time.time()
-    limpar_temp(f"BACKLOG_{uf}")
+    limpar_temp("BACKLOG")
     arquivos = []
-    for ini, fim in periodos_backlog():
-        arquivos += exportar_periodo(srm, uf, ini, fim, TEMPO_ENTRADA_PONTO, TEMP, "BACKLOG", STATUS_BACKLOG)
+    for ini, fim in periodos_backlog():   # o SRM nao aceita os dois meses no mesmo periodo
+        arquivos += exportar_periodo(srm, ufs, ini, fim, TEMPO_ENTRADA_PONTO, TEMP, "BACKLOG", STATUS_BACKLOG)
     if not arquivos:
-        log(f"BACKLOG {uf}: sem dados - planilha mantida como estava")
+        log("BACKLOG: sem dados - planilhas mantidas como estavam")
         return None
-    df = ler(arquivos)
-    gravar(df, PASTA_BACKLOG, f"BD_{uf}")
-    limpar_temp(f"BACKLOG_{uf}")
-    log(f"OK BACKLOG {uf}: {len(df):,} linhas em {time.time() - t0:.0f}s".replace(",", "."))
-    return df
+    tudo = ler(arquivos)
+    partes = separar_por_uf(tudo, ufs)
+    limpar_temp("BACKLOG")
+    for uf, df in partes.items():
+        if df.empty:
+            log(f"BACKLOG {uf}: sem dados - planilha mantida como estava")
+            continue
+        gravar(df, PASTA_BACKLOG, f"BD_{uf}")
+        log(f"OK BACKLOG {uf}: {fmt(len(df))} linhas")
+    log(f"BACKLOG {'+'.join(ufs)}: {time.time() - t0:.0f}s")
+    return tudo
 
 
 def main():
@@ -159,33 +201,40 @@ def main():
         sys.exit(1)
     log("Sessao SRM: ativa")
 
-    falhas, backlogs = [], {}
+    falhas, geral = [], None
+    ufs = [u for u in TODOS if u in ESTADOS] + [u for u in ESTADOS if u not in TODOS]
     try:
-        for uf in ESTADOS:
-            for nome, fn in (("SLA", sla), ("BACKLOG", backlog)):
-                if nome not in TIPOS:
+        if "SLA" in TIPOS:
+            for grupo in GRUPOS_SLA + [[u for u in ufs if u not in sum(GRUPOS_SLA, [])]]:
+                grupo = [u for u in grupo if u in ufs]
+                if not grupo:
                     continue
                 try:
-                    r = fn(srm, uf)
-                    if nome == "BACKLOG" and r is not None:
-                        backlogs[uf] = r
+                    sla(srm, grupo)
                 except SessaoExpirada:
                     raise
                 except Exception as e:
-                    log(f"[ERRO] {nome} {uf}: {e}")
-                    falhas.append(f"{nome}/{uf}")
+                    log(f"[ERRO] SLA {'+'.join(grupo)}: {e}")
+                    falhas.append(f"SLA/{'+'.join(grupo)}")
+        if "BACKLOG" in TIPOS:
+            try:
+                geral = backlog(srm, ufs)
+            except SessaoExpirada:
+                raise
+            except Exception as e:
+                log(f"[ERRO] BACKLOG: {e}")
+                falhas.append("BACKLOG")
     except SessaoExpirada as e:
         log(f"Sessao caiu no meio da rodada: {e}")
         alerta("SRM Anjun: a sessao caiu no meio da rodada",
                f"Detalhe: {e}\n\nRode atualizar_sessao.bat no notebook.")
         sys.exit(2)
 
-    # BD_GERAL so com a rodada completa (senao ficaria faltando estado)
-    if "BACKLOG" in TIPOS and set(TODOS) <= set(ESTADOS) and not any(f.startswith("BACKLOG/") for f in falhas):
+    # BD_GERAL so com todos os estados (senao ficaria faltando estado)
+    if geral is not None and set(TODOS) <= set(ESTADOS):
         try:
-            geral = pd.concat([backlogs[u] for u in TODOS if u in backlogs], ignore_index=True)
             gravar(geral, PASTA_BACKLOG, "BD_GERAL")
-            log(f"OK BD_GERAL: {len(geral):,} linhas".replace(",", "."))
+            log(f"OK BD_GERAL: {fmt(len(geral))} linhas")
         except Exception as e:
             log(f"[ERRO] BD_GERAL: {e}")
             falhas.append("BD_GERAL")

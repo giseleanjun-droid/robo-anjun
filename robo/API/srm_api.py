@@ -66,7 +66,7 @@ def filtro_pacotes(estado, inicio, fim, tipo_tempo, status=None):
     return {
         "type": 0, "searchTimeType": tipo_tempo, "number": "",
         "packageStatus": status, "consigneeId": None, "delivererId": None,
-        "siteIdList": [], "receiveStateList": [estado],
+        "siteIdList": [], "receiveStateList": [estado] if isinstance(estado, str) else list(estado),
         "reason": "", "problemType": "", "problemTypeSub": "", "claimsState": "",
         "processingResult": "", "businessModel": "", "customerIds": None, "merchantIds": None,
         "receiveName": "", "receiveZipcode": "", "invoiceAccessKey": "", "orderType": 0,
@@ -195,20 +195,22 @@ def exportar_periodo(srm, estado, inicio, fim, tipo_tempo, pasta_temp, prefixo, 
     Exporta um período; se o SRM der timeout/erro, divide ao meio e tenta de novo
     (mesma ideia do backfill do robô antigo). Devolve a lista de arquivos baixados.
     """
+    """'estado' pode ser uma UF ("GO") ou uma lista (["AC", "MS"]): uma exportação só para todas."""
     params = filtro_pacotes(estado, inicio, fim, tipo_tempo, status)
-    srm.log(f"   [API] {estado} {inicio} a {fim}")
+    rotulo = estado if isinstance(estado, str) else "+".join(estado)
+    srm.log(f"   [API] {rotulo} {inicio} a {fim}")
     try:
         if srm.contar(params) == 0:
             srm.log("   [AVISO] SRM: nao ha dados neste periodo.")
             return []
-        destino = Path(pasta_temp) / f"{prefixo}_{estado}_{inicio}_{fim}.xlsx"
+        destino = Path(pasta_temp) / f"{prefixo}_{rotulo.replace('+', '-')}_{inicio}_{fim}.xlsx"
         res = srm.exportar(params, destino)
         return [] if res == "SEM_DADOS" else [destino]
     except SessaoExpirada:
         raise
     except (ErroSRM, requests.RequestException) as e:
         if inicio == fim:
-            raise ErroSRM(f"{estado} {inicio}: {e}")
+            raise ErroSRM(f"{rotulo} {inicio}: {e}")
         srm.log(f"   [AVISO] {e} -> dividindo o periodo")
         arquivos = []
         for a, b in dividir_periodo(inicio, fim, 2):
