@@ -3,7 +3,7 @@
 O GitHub liga um computador na nuvem nos horários agendados, busca SLA e BACKLOG de todos os estados **direto pela API do SRM** (sem navegador) e grava **direto nas Planilhas Google `BD_*`** das pastas "Bases Consolidadas" (mesmo arquivo, mesmo ID: Apps Script e dashboards continuam iguais; não precisa mais do Conversor). Depois ele desliga sozinho.
 **O notebook pode ficar desligado. Não tem custo e não pede cartão.**
 
-- Horários padrão: **04h** (SLA + Backlog, ~50 min) e **13h** (só Backlog, ~13 min), horário de Brasília. Assim cabe nos 2.000 minutos grátis do mês.
+- Horários padrão: **04h** (SLA + Backlog, ~50 min) e **15h** (só Backlog, ~13 min), horário de Brasília. Assim cabe nos 2.000 minutos grátis do mês.
 - Plano grátis (repositório privado): **2.000 minutos por mês**. Depois do primeiro teste, veja quanto tempo leva uma rodada e ajuste os horários, se precisar.
 - O teste no Colab (23/09/2026) confirmou que o portal aceita a sua sessão fora do notebook.
 

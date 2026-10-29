@@ -80,6 +80,6 @@ gh secret set ALERTA_SENHA
 
 :fim
 echo.
-echo [OK] Tudo pronto! O robo roda sozinho as 04h (completo) e 13h (so backlog) (horario de Brasilia).
+echo [OK] Tudo pronto! O robo roda sozinho as 04h (completo) e 15h (so backlog) (horario de Brasilia).
 echo Para testar agora so com GO:   rodar_agora.bat GO
 pause
