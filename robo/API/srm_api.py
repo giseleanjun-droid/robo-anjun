@@ -136,13 +136,19 @@ class SRM:
         }, timeout=60)
         return dados.get("records") or []
 
-    def exportar(self, params, destino, timeout_min=20):
+    def exportar(self, params, destino, timeout_min=20, esperado=None):
         """
         Pede a exportação e baixa o .xlsx em 'destino'.
+        'esperado' = quantos pacotes o pageQuery contou: a tarefa certa na fila é a que tem esse
+        tamanho (outras exportações ao mesmo tempo - outro job, a tela do SRM - nao se misturam).
         Retorna True (baixou) ou "SEM_DADOS". Levanta ErroSRM se a tarefa falhar.
         """
         antes = {t["id"] for t in self._tarefas()}
         self._post("/admin/package/exportAll", {"params": params})
+        folga = max(20, int((esperado or 0) * 0.002))   # dados mudam um pouco entre a contagem e o export
+
+        def tamanho(t):
+            return t.get("estimateCount") or t.get("totalCount") or 0
 
         limite = time.time() + timeout_min * 60
         espera = 2
@@ -150,9 +156,12 @@ class SRM:
             time.sleep(espera)
             espera = min(espera + 1, 10)
             novas = [t for t in self._tarefas() if t["id"] not in antes]
+            if esperado is not None:
+                novas = [t for t in novas if abs(tamanho(t) - esperado) <= folga]
             if not novas:
                 continue
-            tarefa = max(novas, key=lambda t: t["id"])
+            tarefa = (min(novas, key=lambda t: (abs(tamanho(t) - esperado), -t["id"])) if esperado is not None
+                      else max(novas, key=lambda t: t["id"]))
             if tarefa.get("isFailed"):
                 msg = tarefa.get("failedMessage") or ""
                 if "Não há dados" in msg or "nao ha dados" in msg.lower():
@@ -200,11 +209,12 @@ def exportar_periodo(srm, estado, inicio, fim, tipo_tempo, pasta_temp, prefixo, 
     rotulo = estado if isinstance(estado, str) else "+".join(estado)
     srm.log(f"   [API] {rotulo} {inicio} a {fim}")
     try:
-        if srm.contar(params) == 0:
+        total = srm.contar(params)
+        if total == 0:
             srm.log("   [AVISO] SRM: nao ha dados neste periodo.")
             return []
         destino = Path(pasta_temp) / f"{prefixo}_{rotulo.replace('+', '-')}_{inicio}_{fim}.xlsx"
-        res = srm.exportar(params, destino)
+        res = srm.exportar(params, destino, esperado=total)
         return [] if res == "SEM_DADOS" else [destino]
     except SessaoExpirada:
         raise

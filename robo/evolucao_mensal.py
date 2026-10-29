@@ -32,7 +32,7 @@ NUM = ["pacotes", "no_prazo", "pacotes_base", "no_prazo_base", "entregues", "rec
 REGRAS_EMB = [
     ("SHEIN", r"SHEIN"), ("TIKTOK", r"TIK\s*[-_]?\s*TOK"), ("KWAI", r"KWAI"), ("TEMU", r"TEMU"),
     ("SHOPEE", r"SHOPEE"), ("MERCADO LIVRE", r"MERCADO\s*LIVRE|MERCADOLIVRE"), ("AMAZON", r"AMAZON"),
-    ("ALIEXPRESS", r"ALI\s*EXPRESS|ALIBABA|HANGYU[\s_-]*AE|[（(]AE(?![A-Z])"), ("C&A", r"^(C&A|C&_|CEA)"),
+    ("ALIEXPRESS", r"ALI\s*EXPRESS|ALIBABA|HANGYU[\s_-]*AE|[（(]AE(?![A-Z])"), ("C&A", r"^(?:C&A|C&_|CEA)"),
     ("CASAS BAHIA", r"CASAS\s*BAHIA"), ("MAGALU", r"MAGALU|MAGAZINE\s*LUIZA"),
 ]
 MAX_EMB = 15   # por estado/mes; o resto vira OUTROS
