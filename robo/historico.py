@@ -43,6 +43,20 @@ def planilhas_do_mes(mes):
     return pasta["id"], out
 
 
+def linhas_planilha(pasta_id, nome):
+    """Quantas linhas de dados a planilha 'nome' da pasta tem hoje (0 se nao achar)."""
+    import drive_api
+    from google.auth.transport.requests import AuthorizedSession
+    svc = drive_api._svc()
+    fid = ev._achar(svc, pasta_id, nome)
+    if not fid:
+        return 0
+    try:
+        return len(ev.ler_planilha(AuthorizedSession(svc._http.credentials), fid))
+    except Exception:
+        return 0
+
+
 def exportar(ano_mes):
     from drive_api import atualizar_planilha
     from FUNCTIONS.enxugar import enxugar_bd
@@ -68,7 +82,13 @@ def exportar(ano_mes):
             log(f"{ano_mes} {uf}: {len(df):,} linhas".replace(",", "."))
             # BD do mes na pasta "N. Mes": atualiza a planilha que ja existe (mesmo ID; versao antiga
             # fica no historico de versoes do Google). Conta de servico nao cria arquivo novo.
-            if uf in nomes:
+            # Nunca troca um BD do mes por um menor: o SRM nao guarda os meses antigos completos
+            # (jan-mar/2026 vieram com ~1% dos pacotes e apagaram os BDs originais).
+            atual = linhas_planilha(pasta_mes, nomes[uf]) if uf in nomes else 0
+            if uf in nomes and len(df) < 0.95 * atual:
+                log(f"{ano_mes} {uf}: [AVISO] SRM trouxe {len(df):,} linhas e a planilha tem {atual:,} - BD mantido".replace(",", "."))
+                resumos.pop()   # a evolucao continua com o resumo que ja tem (feito do BD completo)
+            elif uf in nomes:
                 enx, info = enxugar_bd(df)
                 tmp = TEMP / f"MES_{uf}.xlsx"
                 enx.to_excel(tmp, index=False)
