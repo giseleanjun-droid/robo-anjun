@@ -1,15 +1,23 @@
 # 📅 Evolução do Ano — como instalar (projeto do SLA GO, uns 5 minutos)
 
-Uma página nova dentro da MESMA dashboard (mesmo link, mesmo "Somente eu"). Ela lê a planilha
-`_EVOLUCAO_MENSAL_DADOS` que o robô atualiza todo dia às 04h: SLA Anjun, SLA Base, volume e
-chegou vencido, mês a mês, por estado, base e embarcador.
+Página dentro da MESMA dashboard (mesmo link, mesmo "Somente eu"). Ela lê a planilha
+`_EVOLUCAO_MENSAL_DADOS` que o robô atualiza todo dia às 04h (abas MENSAL, DIARIO, CIDADES,
+OCORRENCIAS, DIARIO_EMB, MOTORISTAS e HUBS).
 
-## 1. Arquivos novos (Apps Script do "1. Gestão SLA_GO")
+## Já instalou a primeira versão? Só troque os 2 arquivos
+1. No Apps Script do "1. Gestão SLA_GO", abra `EvolucaoAno.gs` → **Ctrl+A** → apague → cole o conteúdo novo de `EvolucaoAno.gs`.
+2. Abra `Ano.html` → **Ctrl+A** → apague → cole o conteúdo novo de `Ano.html`.
+3. Salve → **Implantar → Gerenciar implantações → ✏️ → Versão: Nova versão → Implantar**.
+
+O `doGet` e o botão no `Index.html` continuam iguais (passos 2 e 3 abaixo, só para instalação do zero).
+
+## Instalação do zero
+### 1. Arquivos novos
 1. **+ → Script** com o nome `EvolucaoAno` → cole o conteúdo de `EvolucaoAno.gs`.
 2. **+ → HTML** com o nome `Ano` → cole o conteúdo de `Ano.html`.
 
-## 2. Trocar a função `doGet` (no `Dashboard_Back.gs`)
-Ache o bloco que começa com `function doGet() {` (logo no início, em "WEB APP") e troque **o bloco inteiro** por este:
+### 2. Trocar a função `doGet` (no `Dashboard_Back.gs`)
+Troque **o bloco inteiro** `function doGet() { ... }` por:
 
 ```javascript
 function doGet(e) {
@@ -33,12 +41,8 @@ function doGet(e) {
 }
 ```
 
-## 3. Botão na dashboard (`Index.html`)
-Ache esta linha (perto do topo, depois de `<div class="topbar">`):
-```html
-    <div class="status-chip" id="statusCache">—</div>
-```
-e troque por:
+### 3. Botão na dashboard (`Index.html`)
+Troque a linha `<div class="status-chip" id="statusCache">—</div>` por:
 ```html
     <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap">
       <a class="btn" href="<?= urlAno ?>" target="_top">📅 Evolução do Ano</a>
@@ -46,10 +50,15 @@ e troque por:
     </div>
 ```
 
-## 4. Publicar
-Salve tudo → **Implantar → Gerenciar implantações → ✏️ → Versão: Nova versão → Implantar**
-(sem isso o link continua com a versão antiga). O botão **📅 Evolução do Ano** aparece no topo da dashboard.
+### 4. Publicar
+Salve tudo → **Implantar → Gerenciar implantações → ✏️ → Nova versão → Implantar**.
 
-O que tem na página: filtros de estado, base e embarcador; cartões (SLA do ano, mês atual com variação,
-melhor mês, chegou vencido); gráficos de SLA e de volume mês a mês; tabela Estados / Bases / Embarcadores
-× meses (SLA Anjun, SLA Base, pacotes ou chegou vencido), com semáforo da meta 98%. Clique numa linha para filtrar.
+## O que tem na página
+- **Filtros:** período (ano todo ou um mês), estado, base, cidade, embarcador.
+- **Visão Geral:** cartões (SLA Anjun, SLA Base, quanto falta p/ 98%, inbound, entregues, não entregue,
+  chegou vencido, melhor/pior mês, base mais crítica); evolução diária (semanal no ano todo); SLA e volume
+  mês a mês por estado; ocorrências; rankings de bases e cidades; matriz × meses.
+- **Desempenho Diário:** a malha (indicadores × dias/semanas/meses, com total) e bases × período.
+- **Embarcadores:** SLA × SLA Base, pontos perdidos, ranking, destaques × geral por dia, mapa base × embarcador.
+- **Ofensores:** bases, motoristas, cidades e HUBs.
+O embarcador existe a partir de maio (os BDs de jan–abr não têm essa coluna).

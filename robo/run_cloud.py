@@ -110,7 +110,7 @@ def limpar_temp(prefixo):
 # Varios estados numa exportacao so (cada exportacao tem ~40-50s fixos de fila no SRM).
 # GO e DF ficam sozinhos no SLA: tem 300-400 mil linhas cada e juntos dariam timeout.
 GRUPOS_SLA = [["AC", "MS", "MT", "TO", "RO"], ["GO"], ["DF"]]
-RESUMOS_MES = []   # evolucao mensal do mes atual, um resumo por estado
+RESUMOS_MES = []   # evolucao do mes atual (mensal, diario, cidades, ocorrencias), um por estado
 
 
 def fmt(n):
@@ -153,7 +153,7 @@ def sla(srm, grupo):
             log(f"SLA {uf}: sem dados no periodo - planilha mantida como estava")
             continue
         try:   # evolucao mensal do mes atual (com embarcador): calculada aqui, publicada no fim
-            RESUMOS_MES.append(evolucao_mensal.resumo(bruto, hoje.year, hoje.month, uf, "atual"))
+            RESUMOS_MES.append(evolucao_mensal.resumos(bruto, hoje.year, hoje.month, uf, "atual"))
         except Exception as e:
             log(f"   [EVOLUCAO] {uf}: {e}")
         df, resumo = enxugar_bd(bruto)

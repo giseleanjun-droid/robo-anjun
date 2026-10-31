@@ -26,7 +26,18 @@ NOME_DADOS = "_EVOLUCAO_MENSAL_DADOS"
 NOME_VISUAL = "📈 EVOLUÇÃO MENSAL"
 COLS = ["ano", "mes", "uf", "base", "embarcador", "pacotes", "no_prazo", "pacotes_base", "no_prazo_base",
         "entregues", "recebidos", "chegou_vencido", "fonte", "atualizado"]
-NUM = ["pacotes", "no_prazo", "pacotes_base", "no_prazo_base", "entregues", "recebidos", "chegou_vencido"]
+COLS_DIA = ["ano", "mes", "uf", "base", "dia", "pacotes", "no_prazo", "pacotes_base", "no_prazo_base",
+            "chegou_vencido", "nao_entregue", "ocorrencias", "recebidos", "entregues", "fonte", "atualizado"]
+COLS_DEMB = ["ano", "mes", "uf", "dia", "embarcador", "pacotes", "no_prazo", "chegou_vencido", "fonte", "atualizado"]
+COLS_MOT = ["ano", "mes", "uf", "base", "entregador", "pacotes", "no_prazo", "entregues", "chegou_vencido",
+            "nao_entregue", "fonte", "atualizado"]
+COLS_HUB = ["ano", "mes", "uf", "hub", "pacotes", "no_prazo", "chegou_vencido", "fonte", "atualizado"]
+COLS_CID = ["ano", "mes", "uf", "base", "cidade", "pacotes", "no_prazo", "pacotes_base", "no_prazo_base",
+            "chegou_vencido", "entregues", "recebidos", "nao_entregue", "fonte", "atualizado"]
+COLS_OCO = ["ano", "mes", "uf", "base", "motivo", "pacotes", "fonte", "atualizado"]
+ABAS = {"MENSAL": COLS, "DIARIO": COLS_DIA, "CIDADES": COLS_CID, "OCORRENCIAS": COLS_OCO,
+        "DIARIO_EMB": COLS_DEMB, "MOTORISTAS": COLS_MOT, "HUBS": COLS_HUB}   # abas do "_EVOLUCAO_MENSAL_DADOS" (MENSAL 1a)
+NUM = ["pacotes","no_prazo", "pacotes_base", "no_prazo_base", "entregues", "recebidos", "chegou_vencido"]
 
 # Mesmas regras do Embarcadores.gs (EMB_CONFIG.REGRAS): 1a coluna que casar vence.
 REGRAS_EMB = [
@@ -90,7 +101,20 @@ def _data(s):
 
 def resumo(df, ano, mes, uf, fonte):
     """Uma linha por base: indicadores do mes 'mes/ano' a partir de um BD de SLA."""
-    base = _col(df, "pontoresponsavel").astype("string").str.strip().str.upper().fillna("N/D")
+    return resumos(df, ano, mes, uf, fonte)["MENSAL"]
+
+
+def resumos(df, ano, mes, uf, fonte):
+    """
+    Indicadores do mes 'mes/ano' a partir de um BD de SLA, em 3 tabelas:
+      MENSAL : base x embarcador
+      DIARIO : base x dia do mes (pacotes/no prazo/chegou vencido pelo dia do prazo,
+               recebidos pelo dia da entrada, entregues pelo dia da assinatura)
+      CIDADES: base x cidade do destinatario
+      OCORRENCIAS: base x motivo da ocorrencia (pacotes com prazo no mes)
+      DIARIO_EMB: estado x dia x embarcador · MOTORISTAS: base x entregador · HUBS: HUB de transito
+    """
+    base =_col(df, "pontoresponsavel").astype("string").str.strip().str.upper().fillna("N/D")
     status = _col(df, "statusdopacote").astype("string").str.lower().fillna("")
     prazo = _data(_col(df, "horarioemquedeveserentregue"))
     prazo_b = _data(_col(df, "horariodeentregasolicitado"))
@@ -125,19 +149,57 @@ def resumo(df, ano, mes, uf, fonte):
         "entregues": entregue & no_mes(entrega),
         "recebidos": no_mes(entrada),
         "chegou_vencido": a & (entrada > prazo),
+        "nao_entregue": a & ~entregue,
     })
+    motivo = _col(df, "motivodaocorrencia").astype("string").str.strip()
+    t["ocorrencias"] = a & motivo.notna() & (motivo != "")
     # embarcadores pequenos viram OUTROS (mantem a tabela enxuta)
     vol = t.loc[t["pacotes"], "embarcador"].value_counts()
     grandes = set(vol.index[:MAX_EMB]) | {"SHEIN", "TIKTOK"}
     t["embarcador"] = t["embarcador"].where(t["embarcador"].isin(grandes), "OUTROS")
+    agora = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+
+    def fechar(g, cols):
+        g.insert(0, "uf", uf)
+        g.insert(0, "mes", mes)
+        g.insert(0, "ano", ano)
+        g["fonte"] = fonte
+        g["atualizado"] = agora
+        return g[cols].reset_index(drop=True)
+
     g = t.groupby(["base", "embarcador"]).sum(numeric_only=True).reset_index()
     g = g[(g["pacotes"] > 0) | (g["recebidos"] > 0) | (g["entregues"] > 0)]
-    g.insert(0, "uf", uf)
-    g.insert(0, "mes", mes)
-    g.insert(0, "ano", ano)
-    g["fonte"] = fonte
-    g["atualizado"] = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
-    return g[COLS]
+
+    # por dia: cada indicador no dia da sua propria data
+    def por_dia(data, cols):
+        x = t.loc[data.notna(), ["base"] + cols].assign(dia=data.dt.day)
+        return x.groupby(["base", "dia"])[cols].sum()
+    d = pd.concat([
+        por_dia(prazo.where(no_mes(prazo)), ["pacotes", "no_prazo", "chegou_vencido", "nao_entregue", "ocorrencias"]),
+        por_dia(prazo_b.where(no_mes(prazo_b)), ["pacotes_base", "no_prazo_base"]),
+        por_dia(entrada.where(no_mes(entrada)), ["recebidos"]),
+        por_dia(entrega.where(no_mes(entrega) & entregue), ["entregues"]),
+    ], axis=1).fillna(0).astype(int).reset_index()
+    d["dia"] = d["dia"].astype(int)
+
+    c = t.assign(cidade=cidade).groupby(["base", "cidade"])[COLS_CID[5:-2]].sum().reset_index()
+    c = c[(c["pacotes"] > 0) | (c["pacotes_base"] > 0) | (c["recebidos"] > 0)]
+
+    tem = t["ocorrencias"]
+    o = pd.DataFrame({"base": base[tem], "motivo": motivo[tem].str[:60]}).value_counts().rename("pacotes").reset_index()
+
+    x = t[a].assign(dia=prazo[a].dt.day.astype(int))
+    de = x.groupby(["dia", "embarcador"])[["pacotes", "no_prazo", "chegou_vencido"]].sum().reset_index()
+
+    ent = _col(df, "entregador").astype("string").str.strip().str.upper().fillna("N/D").replace("", "N/D")
+    mo = t.assign(entregador=ent).groupby(["base", "entregador"])[COLS_MOT[5:-2]].sum().reset_index()
+    mo = mo[(mo["pacotes"] > 0) | (mo["entregues"] > 0)]
+
+    hub = _col(df, "hubdetransito").astype("string").str.strip().str.upper().fillna("N/D").replace("", "N/D")
+    h = t[a].assign(hub=hub[a]).groupby("hub")[["pacotes", "no_prazo", "chegou_vencido"]].sum().reset_index()
+    return {"MENSAL": fechar(g, COLS), "DIARIO": fechar(d, COLS_DIA), "CIDADES": fechar(c, COLS_CID),
+            "OCORRENCIAS": fechar(o, COLS_OCO), "DIARIO_EMB": fechar(de, COLS_DEMB),
+            "MOTORISTAS": fechar(mo, COLS_MOT), "HUBS": fechar(h, COLS_HUB)}
 
 
 # ---------------------------------------------------------------- Drive
@@ -353,64 +415,98 @@ def montar_xlsx(dados, caminho):
 
 # ---------------------------------------------------------------- orquestracao
 def carregar_cache(svc, sessao, pasta_sla, log=print):
-    cache = pd.DataFrame(columns=COLS)
+    """{aba: DataFrame} do "_EVOLUCAO_MENSAL_DADOS" (abas MENSAL, DIARIO, CIDADES, OCORRENCIAS)."""
+    cache = {aba: pd.DataFrame(columns=cols) for aba, cols in ABAS.items()}
     id_dados = _achar(svc, pasta_sla, NOME_DADOS)   # 1a vez: nao existe (precisa da conta da Gisele para criar)
     if id_dados:
         try:
-            lido = ler_planilha(sessao, id_dados)
-            if len(lido):
-                for c in COLS:
+            r = sessao.get(f"https://docs.google.com/spreadsheets/d/{id_dados}/export?format=xlsx", timeout=900)
+            r.raise_for_status()
+            abas = pd.read_excel(io.BytesIO(r.content), sheet_name=None, dtype=str, keep_default_na=False, na_values=[""])
+            nomes = list(abas)
+            for aba, cols in ABAS.items():
+                lido = abas.get(aba)
+                if lido is None and aba == "MENSAL" and nomes:   # versao antiga: 1 aba so
+                    lido = abas[nomes[0]]
+                if lido is None or not len(lido) or "uf" not in lido.columns:
+                    continue
+                for c in cols:
                     if c not in lido.columns:
                         lido[c] = "N/D" if c == "embarcador" else None
-                cache = lido[COLS]
+                cache[aba] = lido[cols]
         except Exception as e:
             log(f"   [EVOLUCAO] cache ilegivel ({e}) - recalculando tudo")
-    for c in ("ano", "mes"):
-        cache[c] = pd.to_numeric(cache[c], errors="coerce")
+    for t in cache.values():
+        for c in ("ano", "mes"):
+            t[c] = pd.to_numeric(t[c], errors="coerce")
     return cache
 
 
 def publicar(pasta_sla, enviar, cache, novos, log=print):
-    """Troca no cache os (ano, mes, uf) recalculados e regrava as 2 planilhas."""
+    """Troca no cache os (ano, mes, uf) recalculados (por aba) e regrava as 2 planilhas.
+    novos: lista de resumos(...) (dict por aba) ou de resumo(...) (so a aba MENSAL)."""
     import tempfile
     from pathlib import Path
     tmpdir = Path(tempfile.gettempdir())
-    novo = pd.concat(novos, ignore_index=True)
-    novo["ano"], novo["mes"] = novo["ano"].astype(int), novo["mes"].astype(int)
-    chaves = set(zip(novo["ano"], novo["mes"], novo["uf"]))
-    manter = cache[[(int(a), int(m), u) not in chaves for a, m, u in cache[["ano", "mes", "uf"]].itertuples(index=False)]] if len(cache) else cache
-    dados = pd.concat([manter, novo], ignore_index=True)
-    dados = dados[dados["ano"].astype(int) == dados["ano"].astype(int).max()]
+    if isinstance(cache, pd.DataFrame):
+        cache = {"MENSAL": cache}
+    novos = [n if isinstance(n, dict) else {"MENSAL": n} for n in novos]
+    saida = {}
+    for aba, cols in ABAS.items():
+        antigo = cache.get(aba, pd.DataFrame(columns=cols))
+        partes = [n[aba] for n in novos if aba in n and len(n[aba])]
+        chaves = {(int(n[aba]["ano"].iloc[0]), int(n[aba]["mes"].iloc[0]), n[aba]["uf"].iloc[0])
+                  for n in novos if aba in n and len(n[aba])}
+        if len(antigo) and chaves:
+            antigo = antigo[[(int(a), int(m), u) not in chaves
+                             for a, m, u in antigo[["ano", "mes", "uf"]].itertuples(index=False)]]
+        t = pd.concat([antigo] + partes, ignore_index=True) if partes else antigo
+        if len(t):
+            t["ano"], t["mes"] = t["ano"].astype(int), t["mes"].astype(int)
+        saida[aba] = t
+    ano = saida["MENSAL"]["ano"].max()
+    saida = {aba: t[t["ano"] == ano].sort_values([c for c in ("mes", "uf", "base", "dia") if c in t.columns]) if len(t) else t
+             for aba, t in saida.items()}
     t1 = tmpdir / "evolucao_dados.xlsx"
-    dados[COLS].to_excel(t1, index=False)
+    with pd.ExcelWriter(t1) as xw:
+        for aba, cols in ABAS.items():   # MENSAL primeiro: o Apps Script le a 1a aba
+            saida[aba][cols].to_excel(xw, sheet_name=aba, index=False)
     enviar(t1, pasta_sla, NOME_DADOS)
     t2 = tmpdir / "evolucao_mensal.xlsx"
-    montar_xlsx(dados, t2)
+    montar_xlsx(saida["MENSAL"], t2)
     enviar(t2, pasta_sla, NOME_VISUAL)
     t1.unlink(missing_ok=True)
     t2.unlink(missing_ok=True)
-    log(f"   [EVOLUCAO] {len(dados)} linhas (meses: {sorted(int(m) for m in dados['mes'].unique())})")
+    log(f"   [EVOLUCAO] " + " · ".join(f"{a} {len(t)}" for a, t in saida.items())
+        + f" linhas (meses: {sorted(int(m) for m in saida['MENSAL']['mes'].unique())})")
 
 
 def atualizar(svc, sessao, pasta_sla, enviar, atuais=None, log=print):
     """
-    Rodada diaria: recalcula o mes atual e completa meses que faltam (pelas pastas mensais).
+    Rodada diaria: recalcula o mes atual e os meses fechados cujo BD da pasta mensal mudou.
+    As pastas "1. Janeiro"... sao a fonte dos meses fechados: trocou a planilha la, o mes e refeito.
     enviar: drive_api.atualizar_planilha(caminho_xlsx, pasta, nome).
-    atuais: [resumo(...) do mes atual] ja calculados pelo robo. None = le os BD_<UF> da raiz.
+    atuais: [resumos(...) do mes atual] ja calculados pelo robo. None = le os BD_<UF> da raiz.
     """
     hoje = dt.date.today()
     cache = carregar_cache(svc, sessao, pasta_sla, log)
+
+    def feitos(aba):
+        t = cache[aba]
+        return {(int(a), int(m), u): str(f) for a, m, u, f in t[["ano", "mes", "uf", "fonte"]].itertuples(index=False)} if len(t) else {}
+    f_mes, f_dia = feitos("MENSAL"), feitos("DIARIO")
     novos = []
-    # meses fechados: nunca sobrescreve o que veio do SRM; pasta so se ainda nao tem ou se mudou
-    feitos = {(int(a), int(m), u): str(f) for a, m, u, f in cache[["ano", "mes", "uf", "fonte"]].itertuples(index=False)} if len(cache) else {}
     for ano, mes, uf, fid, mod in fontes_mensais(svc, pasta_sla):
         if (ano, mes) == (hoje.year, hoje.month):
             continue
-        f = feitos.get((ano, mes, uf), "")
-        if f.startswith("srm") or f == f"pasta:{fid}:{mod}":
+        fonte = f"pasta:{fid}:{mod}"
+        if f_mes.get((ano, mes, uf)) == fonte and f_dia.get((ano, mes, uf)) == fonte:
             continue
         log(f"   [EVOLUCAO] {MESES[mes - 1]} {uf} (pasta do mes)")
-        novos.append(resumo(ler_planilha(sessao, fid), ano, mes, uf, f"pasta:{fid}:{mod}"))
+        try:
+            novos.append(resumos(ler_planilha(sessao, fid), ano, mes, uf, fonte))
+        except Exception as e:
+            log(f"   [EVOLUCAO] [AVISO] {MESES[mes - 1]} {uf}: nao consegui ler ({e})")
     # mes atual: resumos ja calculados pelo robo (atuais) ou lidos dos BD_<UF> da raiz
     if atuais:
         novos.extend(atuais)
@@ -418,7 +514,7 @@ def atualizar(svc, sessao, pasta_sla, enviar, atuais=None, log=print):
         for f in _filhos(svc, pasta_sla, f"and mimeType = '{PLANILHA_MIME}'"):
             u = re.fullmatch(r"BD_([A-Z]{2})", f["name"].strip())
             if u:
-                novos.append(resumo(ler_planilha(sessao, f["id"]), hoje.year, hoje.month, u.group(1), "atual"))
+                novos.append(resumos(ler_planilha(sessao, f["id"]), hoje.year, hoje.month, u.group(1), "atual"))
     if not novos:
         log("   [EVOLUCAO] nada novo")
         return

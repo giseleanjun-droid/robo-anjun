@@ -89,7 +89,11 @@ def exportar(ano_mes):
                 log(f"{ano_mes} {uf}: [AVISO] SRM trouxe {len(df):,} linhas e a planilha tem {atual:,} - BD mantido".replace(",", "."))
                 resumos.pop()   # a evolucao continua com o resumo que ja tem (feito do BD completo)
             elif uf in nomes:
-                enx, info = enxugar_bd(df)
+                # HISTORICO_COMPLETO=1: guarda todas as colunas do SRM quando cabe no Google (GO/DF nao cabem)
+                if os.environ.get("HISTORICO_COMPLETO") == "1" and len(df) * len(df.columns) <= 9_000_000:
+                    enx, info = df, f"completo: {len(df.columns)} colunas"
+                else:
+                    enx, info = enxugar_bd(df)
                 tmp = TEMP / f"MES_{uf}.xlsx"
                 enx.to_excel(tmp, index=False)
                 atualizar_planilha(tmp, pasta_mes, nomes[uf])

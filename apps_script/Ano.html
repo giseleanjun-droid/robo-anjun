@@ -14,41 +14,59 @@
     .brand small { font-size:12px; font-weight:500; color:var(--muted); margin-left:6px; }
     .chip { background:#fff; border:1px solid var(--line); border-radius:999px; padding:6px 14px; font-size:11px; color:var(--muted); }
     .btn { border:1px solid #D1D5DB; background:#fff; border-radius:4px; padding:8px 12px; font-weight:700; font-size:12px; cursor:pointer; color:var(--primary); text-decoration:none; }
-    .controls { background:#fff; padding:15px; border-radius:8px; box-shadow:0 1px 3px rgba(0,0,0,.1); display:flex; gap:15px; align-items:flex-end; margin-bottom:16px; flex-wrap:wrap; }
-    .cg { display:flex; flex-direction:column; flex:1; min-width:140px; }
+    .btn-mini { border:1px solid #D1D5DB; background:#fff; border-radius:4px; padding:4px 9px; font-weight:700; font-size:11px; cursor:pointer; color:var(--primary); }
+    .controls { background:#fff; padding:15px; border-radius:8px; box-shadow:0 1px 3px rgba(0,0,0,.1); display:flex; gap:12px; align-items:flex-end; margin-bottom:12px; flex-wrap:wrap; position:sticky; top:0; z-index:20; }
+    .cg { display:flex; flex-direction:column; flex:1; min-width:120px; }
     label { font-size:11px; font-weight:700; color:var(--muted); text-transform:uppercase; margin-bottom:4px; }
     select { padding:8px; border:1px solid #D1D5DB; border-radius:4px; font-family:inherit; font-size:12px; background:#fff; }
-    .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:15px; margin-bottom:18px; }
-    .card { background:#fff; border-radius:8px; padding:15px; box-shadow:0 1px 2px rgba(0,0,0,.05); border-left:4px solid var(--accent); }
+    .nav { display:flex; gap:4px; margin:0 0 14px; flex-wrap:wrap; border-bottom:1px solid var(--line); }
+    .nav button { border:0; background:transparent; padding:10px 16px; font-weight:700; font-size:13px; cursor:pointer; color:var(--muted); border-bottom:3px solid transparent; }
+    .nav button.on { color:var(--primary); border-bottom-color:var(--accent); background:#fff; border-radius:6px 6px 0 0; }
+    .sec { display:none; } .sec.on { display:block; }
+    .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; margin-bottom:18px; }
+    .card { background:#fff; border-radius:8px; padding:13px 15px; box-shadow:0 1px 2px rgba(0,0,0,.05); border-left:4px solid var(--accent); }
     .card h3 { margin:0 0 5px; font-size:10px; color:var(--muted); text-transform:uppercase; }
-    .card .v { font-size:24px; font-weight:700; color:var(--primary); font-variant-numeric:tabular-nums; }
-    .card .s { font-size:11px; color:#9CA3AF; margin-top:2px; }
-    .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:20px; margin-bottom:20px; }
+    .card .v { font-size:23px; font-weight:700; color:var(--primary); font-variant-numeric:tabular-nums; }
+    .card .s { font-size:11px; color:#9CA3AF; margin-top:3px; line-height:1.35; }
+    .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:20px; }
     @media (max-width:1100px) { .grid2 { grid-template-columns:1fr; } }
     .panel { background:#fff; border-radius:8px; box-shadow:0 1px 3px rgba(0,0,0,.1); margin-bottom:20px; overflow:hidden; }
     .ph { padding:12px 15px; border-bottom:1px solid var(--line); font-weight:700; color:var(--primary); background:#F9FAFB; display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; align-items:center; }
     .ph .m { font-weight:400; color:var(--muted); font-size:11px; }
     .cb { height:330px; padding:10px; position:relative; }
-    .sc { overflow:auto; max-height:560px; }
+    .cb.alto { height:360px; }
+    .sc { overflow:auto; max-height:520px; }
     table { width:100%; border-collapse:separate; border-spacing:0; font-size:11px; white-space:nowrap; }
     th, td { padding:7px 9px; border-bottom:1px solid var(--line); text-align:center; font-variant-numeric:tabular-nums; }
     th { background:#F9FAFB; color:var(--muted); font-weight:700; position:sticky; top:0; z-index:2; cursor:pointer; }
     th:first-child, td:first-child { text-align:left; position:sticky; left:0; background:#fff; z-index:1; border-right:1px solid var(--line); }
     th:first-child { z-index:3; background:#F9FAFB; }
+    tbody tr:hover td { background:#F9FAFB; }
     tr.dest td { background:#FFF7ED; font-weight:700; }
+    tr.sel td { background:#EFF6FF !important; }
+    td.tot, th.tot { background:#F3F4F6; font-weight:700; border-left:2px solid #D1D5DB; }
     .v1 { background:#D1FAE5; color:#065F46; font-weight:700; } .v2 { background:#FEF3C7; color:#92400E; font-weight:700; } .v3 { background:#FEE2E2; color:#991B1B; font-weight:700; }
+    .t1 { color:#059669; font-weight:700; } .t2 { color:#D97706; font-weight:700; } .t3 { color:#DC2626; font-weight:700; }
     .up { color:#059669; font-weight:700; } .down { color:#B91C1C; font-weight:700; }
+    .sub { color:#9CA3AF; font-size:10px; }
+    .hm { border-radius:4px; padding:4px 6px; line-height:1.2; }
+    .hm small { display:block; font-size:9px; font-weight:400; }
     .tabs { display:flex; gap:6px; margin:0 0 14px; flex-wrap:wrap; }
     .tab { border:1px solid #D1D5DB; background:#fff; border-radius:999px; padding:6px 14px; font-weight:700; font-size:12px; cursor:pointer; color:#374151; }
     .tab.on { background:#1F2937; color:#fff; border-color:#1F2937; }
+    .aviso { font-size:11px; color:#92400E; background:#FEF3C7; border-radius:6px; padding:6px 10px; margin:0 0 12px; display:none; }
     #loader { position:fixed; inset:0; background:rgba(255,255,255,.96); z-index:99; display:flex; justify-content:center; align-items:center; flex-direction:column; font-weight:700; color:var(--primary); }
     .spin { width:40px; height:40px; border:4px solid #E5E7EB; border-top:4px solid var(--accent); border-radius:50%; animation:s 1s infinite linear; margin-bottom:12px; }
     @keyframes s { 100% { transform:rotate(360deg); } }
-    .erro { background:#FEE2E2; color:#991B1B; padding:14px; border-radius:8px; font-weight:700; }
+    .erro { background:#FEE2E2; color:#991B1B; padding:14px; border-radius:8px; font-weight:700; margin-bottom:12px; }
+    .oco { display:grid; grid-template-columns:1fr 230px; }
+    .oco .lista { border-left:1px solid var(--line); padding:8px 12px; overflow:auto; max-height:330px; font-size:11px; }
+    .oco .lista div { display:flex; justify-content:space-between; gap:8px; padding:3px 0; }
+    @media (max-width:700px) { .oco { grid-template-columns:1fr; } .oco .lista { border-left:0; } }
   </style>
 </head>
 <body>
-  <div id="loader"><div class="spin"></div>Carregando a evolução do ano…</div>
+  <div id="loader"><div class="spin"></div><span id="ldMsg">Carregando a evolução do ano…</span></div>
 
   <div class="topbar">
     <div class="brand">📅 Evolução do Ano <small>SLA Anjun · SLA Base · meta 98%</small></div>
@@ -59,30 +77,91 @@
   </div>
 
   <div class="controls">
-    <div class="cg" style="max-width:140px"><label>Estado</label><select id="fUF"></select></div>
+    <div class="cg" style="max-width:150px"><label>Período</label><select id="fMes"></select></div>
+    <div class="cg" style="max-width:150px"><label>Estado</label><select id="fUF"></select></div>
     <div class="cg"><label>Base</label><select id="fBase"></select></div>
+    <div class="cg"><label>Cidade</label><select id="fCid"></select></div>
     <div class="cg"><label>Embarcador</label><select id="fEmb"></select></div>
-    <div class="cg" style="max-width:170px"><label>Indicador das tabelas</label>
-      <select id="fInd"><option value="a">SLA Anjun %</option><option value="b">SLA Base %</option><option value="p">Pacotes (SLA)</option><option value="cv">Chegou vencido</option></select></div>
     <button class="btn" onclick="limpar()">↺ Limpar</button>
   </div>
-
+  <div class="nav" id="nav">
+    <button class="on" data-s="geral">📈 Visão Geral</button>
+    <button data-s="diario">🗓️ Desempenho Diário</button>
+    <button data-s="emb">🛍️ Embarcadores</button>
+    <button data-s="ofe">🚨 Ofensores</button>
+  </div>
+  <div class="aviso" id="aviso"></div>
   <div id="erro"></div>
-  <div class="kpis" id="kpis"></div>
 
-  <div class="grid2">
-    <div class="panel"><div class="ph">📈 SLA mês a mês <span class="m">filtro atual · linha verde = meta 98%</span></div><div class="cb"><canvas id="chEvo"></canvas></div></div>
-    <div class="panel"><div class="ph">📦 Volume mês a mês <span class="m">pacotes com prazo no mês · chegou vencido</span></div><div class="cb"><canvas id="chVol"></canvas></div></div>
+  <!-- ================= VISÃO GERAL ================= -->
+  <div class="sec on" id="s-geral">
+    <div class="kpis" id="kpis"></div>
+    <div class="panel">
+      <div class="ph"><span id="tDia">📈 Evolução diária</span><span class="m">barras pelo dia do evento · linha = SLA pelo dia do prazo</span></div>
+      <div class="cb alto"><canvas id="chDia"></canvas></div>
+    </div>
+    <div class="grid2">
+      <div class="panel"><div class="ph">📊 SLA mês a mês <span class="m">preto = filtro atual · linhas finas = estados · verde = meta 98%</span></div><div class="cb"><canvas id="chEvo"></canvas></div></div>
+      <div class="panel"><div class="ph">📦 Volume mês a mês <span class="m">pacotes com prazo · recebidos · entregues · chegou vencido</span></div><div class="cb"><canvas id="chVol"></canvas></div></div>
+    </div>
+    <div class="grid2">
+      <div class="panel"><div class="ph">⚠️ Ocorrências <span class="m" id="mOco"></span></div>
+        <div class="oco"><div class="cb"><canvas id="chOco"></canvas></div><div class="lista" id="lOco"></div></div></div>
+      <div class="panel"><div class="ph">🎯 Faltaram para 98% <span class="m">pacotes fora do prazo além da meta · por mês</span></div><div class="cb"><canvas id="chGap"></canvas></div></div>
+    </div>
+    <div class="grid2">
+      <div class="panel"><div class="ph">🏢 Ranking de Bases <span><span class="m" id="m-rb"></span> <button class="btn-mini" onclick="csv('rb')">⬇ CSV</button></span></div><div class="sc" style="max-height:430px"><table id="rb"></table></div></div>
+      <div class="panel"><div class="ph">🏙️ Ranking de Cidades <span><span class="m" id="m-rc"></span> <button class="btn-mini" onclick="csv('rc')">⬇ CSV</button></span></div><div class="sc" style="max-height:430px"><table id="rc"></table></div></div>
+    </div>
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap">
+      <div class="tabs" id="tabs">
+        <button class="tab on" data-t="uf">🗺️ Estados</button>
+        <button class="tab" data-t="base">🏢 Bases</button>
+        <button class="tab" data-t="cid">🏙️ Cidades</button>
+        <button class="tab" data-t="emb">🛍️ Embarcadores</button>
+      </div>
+      <div class="cg" style="max-width:190px; margin-bottom:14px"><label>Indicador da matriz</label>
+        <select id="fInd"><option value="a">SLA Anjun %</option><option value="b">SLA Base %</option><option value="p">Pacotes (SLA)</option><option value="rec">Recebidos</option><option value="ent">Entregues</option><option value="cv">Chegou vencido</option><option value="falta">Faltam p/ 98%</option></select></div>
+    </div>
+    <div class="panel">
+      <div class="ph"><span id="tTitulo">Estados × meses</span><span class="m">clique na linha para filtrar · clique no cabeçalho para ordenar · Δ = último mês − anterior</span></div>
+      <div class="sc"><table id="tbl"></table></div>
+    </div>
   </div>
 
-  <div class="tabs" id="tabs">
-    <button class="tab on" data-t="uf">🗺️ Estados</button>
-    <button class="tab" data-t="base">🏢 Bases</button>
-    <button class="tab" data-t="emb">🛍️ Embarcadores</button>
+  <!-- ================= DESEMPENHO DIÁRIO ================= -->
+  <div class="sec" id="s-diario">
+    <div class="panel">
+      <div class="ph"><span id="tMalha">🗓️ Desempenho diário</span><span style="display:flex;gap:8px;align-items:center">
+        <select id="fGran" style="padding:4px 8px"><option value="">Colunas: automático</option><option value="dia">Colunas: dia</option><option value="semana">Colunas: semana</option><option value="mes">Colunas: mês</option></select>
+        <button class="btn-mini" onclick="csv('malha')">⬇ CSV</button></span></div>
+      <div class="sc"><table id="malha"></table></div>
+    </div>
+    <div class="panel">
+      <div class="ph">🏢 Bases × período <span class="m" id="mBD">SLA Anjun % por dia do prazo · clique na base para filtrar</span></div>
+      <div class="sc"><table id="basesDia"></table></div>
+    </div>
   </div>
-  <div class="panel">
-    <div class="ph"><span id="tTitulo">Estados × meses</span><span class="m">clique na linha para filtrar · clique no cabeçalho para ordenar · Δ = último mês − anterior</span></div>
-    <div class="sc"><table id="tbl"></table></div>
+
+  <!-- ================= EMBARCADORES ================= -->
+  <div class="sec" id="s-emb">
+    <div class="grid2">
+      <div class="panel"><div class="ph">📊 SLA Anjun × SLA Base por embarcador <span class="m" id="mEmb"></span></div><div class="cb"><canvas id="chEmb"></canvas></div></div>
+      <div class="panel"><div class="ph">📉 Onde estão os pontos perdidos <span class="m">pp tirados do SLA geral · fora do prazo e chegou vencido</span></div><div class="cb"><canvas id="chPP"></canvas></div></div>
+    </div>
+    <div class="panel"><div class="ph">🏷️ Ranking de embarcadores <span><span class="m" id="m-re"></span> <button class="btn-mini" onclick="csv('re')">⬇ CSV</button></span></div><div class="sc" style="max-height:460px"><table id="re"></table></div></div>
+    <div class="panel"><div class="ph"><span id="tEmbDia">📈 Evolução diária do SLA Anjun — destaques × geral</span><span class="m">pelo dia do prazo · ignora base e cidade</span></div><div class="cb alto"><canvas id="chEmbDia"></canvas></div></div>
+    <div class="panel"><div class="ph">🗺️ Mapa de calor Base × Embarcador (SLA Anjun) <span class="m">ordenado pelas bases com mais falhas · clique numa célula para filtrar</span></div><div class="sc"><table id="heat"></table></div></div>
+  </div>
+
+  <!-- ================= OFENSORES ================= -->
+  <div class="sec" id="s-ofe">
+    <div class="panel"><div class="ph">🏢 Ofensores (Bases) <span><span class="m" id="m-ob"></span> <button class="btn-mini" onclick="csv('ob')">⬇ CSV</button></span></div><div class="sc" style="max-height:380px"><table id="ob"></table></div></div>
+    <div class="grid2">
+      <div class="panel"><div class="ph">🚚 Ofensores (Motoristas) <span><span class="m" id="m-om"></span> <button class="btn-mini" onclick="csv('om')">⬇ CSV</button></span></div><div class="sc" style="max-height:460px"><table id="om"></table></div></div>
+      <div class="panel"><div class="ph">🏙️ Ofensoras (Cidades) <span><span class="m" id="m-oc"></span> <button class="btn-mini" onclick="csv('oc')">⬇ CSV</button></span></div><div class="sc" style="max-height:460px"><table id="oc"></table></div></div>
+    </div>
+    <div class="panel"><div class="ph">🏭 Impacto por HUB de trânsito <span><span class="m">de onde vieram os pacotes que chegaram vencidos</span> <button class="btn-mini" onclick="csv('oh')">⬇ CSV</button></span></div><div class="sc" style="max-height:380px"><table id="oh"></table></div></div>
   </div>
 
 <script>
@@ -92,25 +171,55 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const nf = n => Math.round(n || 0).toLocaleString('pt-BR');
   const pc = x => x == null ? '—' : (x * 100).toFixed(1).replace('.', ',') + '%';
+  const pp = x => x == null ? '—' : (x > 0 ? '+' : x < 0 ? '−' : '') + (Math.abs(x) * 100).toFixed(2).replace('.', ',') + ' pp';
   const cls = x => x == null ? '' : (x >= META ? 'v1' : (x >= 0.85 ? 'v2' : 'v3'));
-  let R = [], DEST = ['SHEIN', 'TIKTOK'], ABA = 'uf', ORD = { col: -1, dir: -1 };
-  const CH = {};
+  const tcl = x => x == null ? '' : (x >= META ? 't1' : (x >= 0.85 ? 't2' : 't3'));
+  const CORES_UF = { AC:'#8B5CF6', DF:'#EF4444', GO:'#F59E0B', MS:'#10B981', MT:'#3B82F6', RO:'#EC4899', TO:'#14B8A6' };
+  const CORES_EMB = ['#111827', '#F43F5E', '#F97316', '#8B5CF6', '#0EA5E9', '#14B8A6'];
+  let T = {}, MESES_ON = [], DEST = ['SHEIN', 'TIKTOK'], ABA = 'uf', SEC = 'geral';
+  const ORD = {}, RANK = {}, CH = {};
 
-  function gs(fn) { return new Promise((ok, f) => google.script.run.withSuccessHandler(ok).withFailureHandler(f)[fn]()); }
+  function gs(fn, arg) { return new Promise((ok, f) => google.script.run.withSuccessHandler(ok).withFailureHandler(f)[fn](arg)); }
 
+  // aba {cols, rows, dic} -> lista de objetos
+  function abrir(t) {
+    if (!t || !t.rows) return [];
+    const ix = {}; t.cols.forEach((c, i) => ix[c] = i);
+    const tx = c => ix[c] == null ? (r => 'N/D') : (r => (t.dic[c] || [])[r[ix[c]]] || 'N/D');
+    const nu = c => ix[c] == null ? (r => 0) : (r => r[ix[c]] || 0);
+    const F = { uf: tx('uf'), base: tx('base'), emb: tx('embarcador'), cid: tx('cidade'), mot: tx('motivo'), drv: tx('entregador'), hub: tx('hub'),
+      mes: nu('mes'), dia: nu('dia'), p: nu('pacotes'), ok: nu('no_prazo'), pb: nu('pacotes_base'), okb: nu('no_prazo_base'), ent: nu('entregues'),
+      rec: nu('recebidos'), cv: nu('chegou_vencido'), ne: nu('nao_entregue'), oco: nu('ocorrencias') };
+    return t.rows.map(r => { const o = {}; for (const k in F) o[k] = F[k](r); return o; });
+  }
+
+  const ABAS = { M: 'MENSAL', D: 'DIARIO', C: 'CIDADES', O: 'OCORRENCIAS', DE: 'DIARIO_EMB', MO: 'MOTORISTAS', H: 'HUBS' };
   window.onload = async () => {
-    let d;
-    try { d = JSON.parse(await gs('dashGetEvolucao')); } catch (e) { return falha('Falha de comunicação: ' + (e.message || e)); }
-    if (d.error) return falha(d.error);
-    const ix = {}; d.cols.forEach((c, i) => ix[c] = i);
-    R = d.rows.map(r => ({ mes: r[ix.mes], uf: r[ix.uf], base: r[ix.base], emb: r[ix.embarcador] || 'N/D',
-      p: r[ix.pacotes], ok: r[ix.no_prazo], pb: r[ix.pacotes_base], okb: r[ix.no_prazo_base], ent: r[ix.entregues], cv: r[ix.chegou_vencido] }));
-    DEST = d.destaques || DEST;
-    $('status').innerHTML = `🗂️ Atualizado: <b>${esc(d.atualizado)}</b> · ${nf(R.length)} linhas`;
+    let feitos = 0;
+    const res = await Promise.all(Object.entries(ABAS).map(([k, aba]) => gs('dashGetEvolucao', aba)
+      .then(txt => { $('ldMsg').textContent = `Carregando a evolução do ano… ${++feitos}/7`; return [k, JSON.parse(txt)]; })
+      .catch(e => [k, { error: 'Falha de comunicação: ' + (e.message || e) }])));
+    const erros = res.filter(([k, d]) => d.error).map(([k, d]) => d.error);
+    res.forEach(([k, d]) => T[k] = d.error ? [] : abrir(d));
+    const m = res.find(([k]) => k === 'M')[1];
+    if (m.error) return falha(m.error);
+    if (erros.length) $('erro').innerHTML = `<div class="erro">⚠️ ${esc(erros.join(' · '))}</div>`;
+    if (!T.C.length) T.C = T.M.map(r => Object.assign({}, r, { cid: 'N/D' }));   // dados antigos, sem a aba CIDADES
+    DEST = m.destaques || DEST;
+    MESES_ON = [...new Set(T.M.map(r => r.mes))].sort((a, b) => a - b);
+    $('status').innerHTML = `🗂️ Atualizado: <b>${esc(m.atualizado)}</b> · ${MESES[MESES_ON[0] - 1] || ''}–${MESES[MESES_ON[MESES_ON.length - 1] - 1] || ''}`;
+    $('fMes').innerHTML = '<option value="">Ano todo</option>' + MESES_ON.map(x => `<option value="${x}">${MESES[x - 1]}</option>`).join('');
     montarFiltros();
-    ['fUF', 'fBase', 'fEmb', 'fInd'].forEach(id => $(id).onchange = () => { if (id === 'fUF') montarBases(); render(); });
-    $('tabs').onclick = ev => { const b = ev.target.closest('[data-t]'); if (!b) return; ABA = b.dataset.t; ORD = { col: -1, dir: -1 };
-      document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === b)); render(); };
+    $('fUF').onchange = () => { montarBases(); render(); };
+    $('fBase').onchange = () => { montarCidades(); render(); };
+    ['fCid', 'fEmb', 'fMes'].forEach(id => $(id).onchange = render);
+    $('fInd').onchange = () => matriz();
+    $('fGran').onchange = render;
+    $('tabs').onclick = ev => { const b = ev.target.closest('[data-t]'); if (!b) return; ABA = b.dataset.t; ORD.tbl = null;
+      document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === b)); matriz(); };
+    $('nav').onclick = ev => { const b = ev.target.closest('[data-s]'); if (!b) return; SEC = b.dataset.s;
+      document.querySelectorAll('#nav button').forEach(x => x.classList.toggle('on', x === b));
+      document.querySelectorAll('.sec').forEach(x => x.classList.toggle('on', x.id === 's-' + SEC)); render(); };
     $('loader').style.display = 'none';
     render();
   };
@@ -118,99 +227,439 @@
 
   function opts(id, lista, todos) { const v = $(id).value; $(id).innerHTML = `<option value="">${todos}</option>` + lista.map(x => `<option>${esc(x)}</option>`).join(''); if (lista.includes(v)) $(id).value = v; }
   function montarFiltros() {
-    opts('fUF', [...new Set(R.map(r => r.uf))].sort(), 'Todos (regional)');
-    const vol = {}; R.forEach(r => vol[r.emb] = (vol[r.emb] || 0) + r.p);
+    opts('fUF', [...new Set(T.C.map(r => r.uf))].sort(), 'Todos (regional)');
+    const vol = {}; T.M.forEach(r => vol[r.emb] = (vol[r.emb] || 0) + r.p);
     opts('fEmb', Object.keys(vol).filter(e => e !== 'N/D').sort((a, b) => (DEST.includes(b) - DEST.includes(a)) || vol[b] - vol[a]), 'Todos');
     montarBases();
   }
-  function montarBases() { const uf = $('fUF').value; opts('fBase', [...new Set(R.filter(r => !uf || r.uf === uf).map(r => r.base))].sort(), 'Todas'); }
-  function limpar() { $('fUF').value = ''; montarBases(); $('fBase').value = ''; $('fEmb').value = ''; render(); }
-
-  function filtrar(ignorar) {
-    const uf = $('fUF').value, b = $('fBase').value, e = $('fEmb').value;
-    return R.filter(r => (!uf || r.uf === uf) && (!b || r.base === b) && (ignorar === 'emb' || !e || r.emb === e));
+  function montarBases() { const uf = $('fUF').value; opts('fBase', [...new Set(T.C.filter(r => !uf || r.uf === uf).map(r => r.base))].sort(), 'Todas'); montarCidades(); }
+  function montarCidades() {
+    const uf = $('fUF').value, b = $('fBase').value, vol = {};
+    T.C.forEach(r => { if ((!uf || r.uf === uf) && (!b || r.base === b)) vol[r.cid] = (vol[r.cid] || 0) + r.p; });
+    opts('fCid', Object.keys(vol).sort(), 'Todas');
   }
-  function soma(rows, chave) {
+  function limpar() { ['fMes', 'fUF', 'fBase', 'fCid', 'fEmb'].forEach(id => $(id).value = ''); montarBases(); render(); }
+
+  // filtros: o embarcador so existe nas abas MENSAL e DIARIO_EMB; a cidade so na CIDADES
+  const F = () => ({ mes: +$('fMes').value || 0, uf: $('fUF').value, base: $('fBase').value, cid: $('fCid').value, emb: $('fEmb').value });
+  const passa = (r, f, o) => (!f.uf || r.uf === f.uf) && (o.semBase || !f.base || r.base === f.base) && (o.semCid || !f.cid || r.cid === f.cid)
+    && (o.semEmb || !f.emb || r.emb === f.emb) && (o.todosMeses || !f.mes || r.mes === f.mes);
+  // fonte principal: CIDADES (tem estado, base e cidade); com embarcador escolhido, MENSAL
+  function fonte(f, o) {
+    o = o || {};
+    if (f.emb && !o.semEmb) return T.M.filter(r => passa(r, f, Object.assign({ semCid: true }, o)));
+    return T.C.filter(r => passa(r, f, Object.assign({ semEmb: true }, o)));
+  }
+  const CAMPOS = ['p', 'ok', 'pb', 'okb', 'ent', 'rec', 'cv', 'ne', 'oco'];
+  const z = () => ({ p: 0, ok: 0, pb: 0, okb: 0, ent: 0, rec: 0, cv: 0, ne: 0, oco: 0 });
+  function soma(rows, chave, sub) {
     const M = new Map();
+    sub = sub || (r => r.mes);
     rows.forEach(r => {
-      const k = chave ? chave(r) : '_'; let o = M.get(k); if (!o) { o = { k, m: {}, t: z() }; M.set(k, o); }
-      const m = o.m[r.mes] || (o.m[r.mes] = z());
-      [m, o.t].forEach(x => { x.p += r.p; x.ok += r.ok; x.pb += r.pb; x.okb += r.okb; x.ent += r.ent; x.cv += r.cv; });
+      const k = chave ? chave(r) : '_'; let o = M.get(k); if (!o) { o = { k, uf: r.uf, base: r.base, m: {}, t: z() }; M.set(k, o); }
+      const s = sub(r), m = o.m[s] || (o.m[s] = z());
+      CAMPOS.forEach(c => { m[c] += r[c]; o.t[c] += r[c]; });
     });
     return M;
   }
-  function z() { return { p: 0, ok: 0, pb: 0, okb: 0, ent: 0, cv: 0 }; }
   const sa = o => o && o.p ? o.ok / o.p : null, sb = o => o && o.pb ? o.okb / o.pb : null;
+  const falta = o => o && o.p ? Math.max(0, Math.ceil(META * o.p - o.ok)) : 0;
+  const rotP = f => f.mes ? MESES[f.mes - 1] : 'ano';
 
   function render() {
-    const rows = filtrar();
-    const meses = [...new Set(R.map(r => r.mes))].sort((a, b) => a - b);
-    const tot = soma(rows).get('_') || { m: {}, t: z() };
-    const ult = meses[meses.length - 1], ant = meses[meses.length - 2];
-    const melhor = meses.map(m => [m, sa(tot.m[m])]).filter(x => x[1] != null).sort((a, b) => b[1] - a[1])[0];
-    const dUlt = sa(tot.m[ult]) != null && sa(tot.m[ant]) != null ? sa(tot.m[ult]) - sa(tot.m[ant]) : null;
-    $('kpis').innerHTML = [
-      ['SLA Anjun · ano', pc(sa(tot.t)), `${nf(tot.t.p)} pacotes com prazo no ano`, '#2563EB'],
-      ['SLA Base · ano', pc(sb(tot.t)), `${nf(tot.t.pb)} pacotes`, '#0EA5E9'],
-      [`SLA Anjun · ${MESES[ult - 1]} (mês atual)`, pc(sa(tot.m[ult])), dUlt == null ? '' : `<span class="${dUlt >= 0 ? 'up' : 'down'}">${dUlt >= 0 ? '▲' : '▼'} ${(Math.abs(dUlt) * 100).toFixed(1).replace('.', ',')} pp vs ${MESES[ant - 1]}</span>`, '#10B981'],
-      ['Melhor mês', melhor ? MESES[melhor[0] - 1] : '—', melhor ? pc(melhor[1]) : '', '#8B5CF6'],
-      ['Chegou vencido · ano', nf(tot.t.cv), pc(tot.t.p ? tot.t.cv / tot.t.p : null) + ' dos pacotes', '#F59E0B'],
-      ['Entregues · ano', nf(tot.t.ent), 'baixas no período', '#059669']
-    ].map(c => `<div class="card" style="border-left-color:${c[3]}"><h3>${c[0]}</h3><div class="v">${c[1]}</div><div class="s">${c[2]}</div></div>`).join('');
-
-    graf('chEvo', { type: 'line', data: { labels: meses.map(m => MESES[m - 1]), datasets: [
-      { label: 'SLA Anjun %', data: meses.map(m => pct(sa(tot.m[m]))), borderColor: '#1F2937', backgroundColor: '#1F2937', tension: .25, spanGaps: true },
-      { label: 'SLA Base %', data: meses.map(m => pct(sb(tot.m[m]))), borderColor: '#0EA5E9', backgroundColor: '#0EA5E9', borderDash: [6, 4], tension: .25, spanGaps: true },
-      { label: 'Meta 98%', data: meses.map(() => 98), borderColor: '#10B981', borderDash: [2, 3], pointRadius: 0 }] },
-      options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
-        plugins: { tooltip: { callbacks: { label: c => `${c.dataset.label}: ${c.raw == null ? '—' : c.raw.toFixed(1).replace('.', ',') + '%'}` } } },
-        scales: { y: { suggestedMax: 100 } } } });
-    graf('chVol', { type: 'bar', data: { labels: meses.map(m => MESES[m - 1]), datasets: [
-      { label: 'Pacotes (SLA Anjun)', data: meses.map(m => (tot.m[m] || {}).p || 0), backgroundColor: '#93C5FD' },
-      { label: 'Chegou vencido', data: meses.map(m => (tot.m[m] || {}).cv || 0), backgroundColor: '#F59E0B' }] },
-      options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false } } });
-
-    tabela(meses);
+    const f = F(), av = [];
+    if (SEC === 'geral') {
+      if (f.emb && f.cid) av.push('Com embarcador escolhido, o filtro de cidade não vale para cartões e gráficos mensais.');
+      if (f.emb) av.push('Evolução diária, ocorrências e ranking de cidades não têm embarcador: mostram todos.');
+      if (f.cid) av.push('Evolução diária e ocorrências não têm cidade: mostram a base/estado inteiro.');
+    } else if (SEC === 'diario') {
+      if (f.cid) av.push('O desempenho diário não tem cidade: mostra a base/estado inteiro.');
+      if (f.emb) av.push('Com embarcador, a malha mostra só SLA Anjun, pacotes, falhas e chegou vencido (sem base).');
+    } else if (SEC === 'emb') {
+      if (f.cid) av.push('Embarcadores não têm cidade: mostram a base/estado inteiro.');
+    } else if (SEC === 'ofe') {
+      if (f.emb) av.push('Ofensores não têm embarcador: mostram todos.');
+    }
+    $('aviso').style.display = av.length ? 'block' : 'none'; $('aviso').textContent = 'ℹ️ ' + av.join(' ');
+    if (SEC === 'geral') { kpis(f); grafDia(f); grafMes(f); ocorrencias(f); rankBases(f); rankCidades(f); matriz(); }
+    else if (SEC === 'diario') { malha(f); basesDia(f); }
+    else if (SEC === 'emb') embarcadores(f);
+    else ofensores(f);
   }
+
+  // ---------- tabela genérica (ordenável, CSV, clique na linha)
+  // cols: [{t, v: l => valor, f: 'txt'|'b'|'n'|'pct'|'pp'|'nr'|'nsub'|'sit', s: l => sub-valor, tot}]
+  function tabela(id, cols, linhas, o) {
+    o = o || {};
+    const ord = ORD[id] || (ORD[id] = { col: o.col == null ? 1 : o.col, dir: o.dir || -1 });
+    const c = cols[ord.col];
+    if (c) linhas.sort((a, b) => { const x = c.v(a), y = c.v(b); if (x == null) return 1; if (y == null) return -1; return (typeof x === 'string' ? x.localeCompare(y) : x - y) * ord.dir; });
+    RANK[id] = { cols, linhas };
+    const cel = (c, l) => {
+      const x = c.v(l);
+      switch (c.f) {
+        case 'txt': return `<td>${esc(x)}</td>`;
+        case 'b': return `<td><b>${esc(x)}</b></td>`;
+        case 'pct': return `<td class="${tcl(x)}">${pc(x)}</td>`;
+        case 'pctc': return `<td class="${cls(x)}">${pc(x)}</td>`;
+        case 'pp': return `<td class="${x < 0 ? 't3' : ''}">${pp(x)}</td>`;
+        case 'nr': return `<td class="${x ? 't3' : 't1'}">${nf(x)}</td>`;
+        case 'nsub': { const s = c.s(l); return `<td>${nf(x)} <span class="sub">(${s == null ? '—' : pc(s)})</span></td>`; }
+        case 'sit': return `<td>${x}</td>`;
+        default: return `<td>${x == null ? '—' : nf(x)}</td>`;
+      }
+    };
+    let h = '<thead><tr>' + cols.map((c, i) => `<th data-c="${i}">${c.t}${ord.col === i ? (ord.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('') + '</tr></thead><tbody>';
+    linhas.slice(0, o.limite || 300).forEach(l => {
+      h += `<tr data-i="${linhas.indexOf(l)}" class="${o.sel && o.sel(l) ? 'sel' : ''} ${o.dest && o.dest(l) ? 'dest' : ''}" style="${o.click ? 'cursor:pointer' : ''}">` + cols.map(c => cel(c, l)).join('') + '</tr>';
+    });
+    if (!linhas.length) h += `<tr><td colspan="${cols.length}" style="text-align:center;color:#9CA3AF">Nenhum dado para os filtros atuais.</td></tr>`;
+    $(id).innerHTML = h + '</tbody>';
+    $(id).querySelectorAll('th').forEach(th => th.onclick = () => { const i = +th.dataset.c; ORD[id] = { col: i, dir: ord.col === i ? -ord.dir : (cols[i].f === 'b' || cols[i].f === 'txt' ? 1 : -1) }; tabela(id, cols, linhas, o); });
+    if (o.click) $(id).querySelectorAll('tr[data-i]').forEach(tr => tr.onclick = () => o.click(linhas[+tr.dataset.i]));
+    if ($('m-' + id)) $('m-' + id).textContent = `${nf(linhas.length)} linhas · ${rotP(F())}`;
+  }
+  function csv(id) {
+    const r = RANK[id]; if (!r) return;
+    const val = (c, l) => { const x = c.v(l); if (x == null) return ''; if (typeof x === 'number') return String(Math.round(x * 10000) / 10000).replace('.', ','); return '"' + String(x).replace(/<[^>]+>/g, '').replace(/"/g, '""') + '"'; };
+    const txt = '﻿' + [r.cols.map(c => c.t.replace(/<[^>]+>/g, '')).join(';')].concat(r.linhas.map(l => r.cols.map(c => val(c, l)).join(';'))).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([txt], { type: 'text/csv;charset=utf-8' }));
+    a.download = id + '_' + rotP(F()) + '.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+  const filtrarBase = k => { $('fBase').value = $('fBase').value === k ? '' : k; montarCidades(); render(); };
+  const filtrarCid = k => { $('fCid').value = $('fCid').value === k ? '' : k; render(); };
+  const filtrarEmb = k => { $('fEmb').value = $('fEmb').value === k ? '' : k; render(); };
+
   const pct = x => x == null ? null : Math.round(x * 1000) / 10;
   function graf(id, cfg) { if (CH[id]) CH[id].destroy(); CH[id] = new Chart($(id), cfg); }
+  const LEG = { labels: { boxWidth: 12, font: { size: 11 } } };
+  const OPT = extra => Object.assign({ responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false } }, extra || {});
+  const tipN = { callbacks: { label: c => `${c.dataset.label}: ${nf(c.raw)}` } };
+  const tipP = { callbacks: { label: c => `${c.dataset.label}: ${c.raw == null ? '—' : String(c.raw).replace('.', ',') + '%'}` } };
 
-  function tabela(meses) {
-    const ind = $('fInd').value;
-    const chave = { uf: r => r.uf, base: r => r.base, emb: r => r.emb }[ABA];
-    const rows = filtrar(ABA === 'emb' ? 'emb' : null).filter(r => ABA !== 'emb' || r.emb !== 'N/D');
+  // ================= VISÃO GERAL =================
+  function kpis(f) {
+    const ano = soma(fonte(f, { todosMeses: true })).get('_') || { m: {}, t: z() };
+    const o = f.mes ? (ano.m[f.mes] || z()) : ano.t;
+    const meses = MESES_ON.filter(m => ano.m[m] && ano.m[m].p);
+    const ref = f.mes || meses[meses.length - 1], ant = meses[meses.indexOf(ref) - 1];
+    const dl = sa(ano.m[ref]) != null && sa(ano.m[ant]) != null ? sa(ano.m[ref]) - sa(ano.m[ant]) : null;
+    const melhor = meses.map(m => [m, sa(ano.m[m])]).sort((a, b) => b[1] - a[1])[0];
+    const pior = meses.map(m => [m, sa(ano.m[m])]).sort((a, b) => a[1] - b[1])[0];
+    const bases = [...soma(fonte(f), r => r.base).values()].map(x => [x.k, falta(x.t), sa(x.t)]).sort((a, b) => b[1] - a[1]);
+    const temNe = !f.emb;
+    const c = [
+      [`SLA Anjun · ${rotP(f)}`, `<span class="${tcl(sa(o))}">${pc(sa(o))}</span>`, falta(o) ? `Faltam <b>${nf(falta(o))}</b> p/ 98% · ${nf(o.p)} pacotes` : `${nf(o.p)} pacotes · meta batida ✅`, '#2563EB'],
+      [`SLA Base · ${rotP(f)}`, `<span class="${tcl(sb(o))}">${pc(sb(o))}</span>`, `${nf(o.pb)} pacotes`, '#0EA5E9'],
+      [`SLA ${MESES[ref - 1] || ''} vs ${MESES[ant - 1] || '—'}`, pc(sa(ano.m[ref])), dl == null ? '' : `<span class="${dl >= 0 ? 'up' : 'down'}">${dl >= 0 ? '▲' : '▼'} ${(Math.abs(dl) * 100).toFixed(1).replace('.', ',')} pp</span>`, '#10B981'],
+      ['Inbound (recebidos)', nf(o.rec), 'entrada no ponto', '#475569'],
+      ['Total entregues', `<span style="color:#059669">${nf(o.ent)}</span>`, 'baixas no período', '#059669'],
+      ['Não entregue', temNe ? `<span style="color:#DC2626">${nf(o.ne)}</span>` : '—', temNe ? pc(o.p ? o.ne / o.p : null) + ' dos pacotes com prazo' : 'sem embarcador nesta visão', '#DC2626'],
+      ['Chegou vencido', `<span style="color:#D97706">${nf(o.cv)}</span>`, pc(o.p ? o.cv / o.p : null) + ' dos pacotes', '#F59E0B'],
+      ['Melhor / pior mês', melhor ? `${MESES[melhor[0] - 1]} <small style="font-size:13px;color:#9CA3AF">/ ${MESES[pior[0] - 1]}</small>` : '—', melhor ? `${pc(melhor[1])} / ${pc(pior[1])}` : '', '#8B5CF6'],
+      ['Base mais crítica', bases[0] && bases[0][1] ? esc(bases[0][0]) : '—', bases[0] && bases[0][1] ? `faltam ${nf(bases[0][1])} p/ 98% · SLA ${pc(bases[0][2])}` : 'todas na meta', '#B91C1C']
+    ];
+    $('kpis').innerHTML = c.map(x => `<div class="card" style="border-left-color:${x[3]}"><h3>${x[0]}</h3><div class="v">${x[1]}</div><div class="s">${x[2]}</div></div>`).join('');
+  }
+
+  // por dia (mes escolhido) ou por semana (ano todo: 300 dias no grafico nao da para ler)
+  function porDia(rows, semanal) {
+    const M = new Map();
+    rows.forEach(r => { if (!r.dia) return; const k = semanal ? semana(r.mes, r.dia) : r.mes * 100 + r.dia;
+      const o = M.get(k) || z(); CAMPOS.forEach(c => o[c] += r[c] || 0); M.set(k, o); });
+    const ks = [...M.keys()].sort((a, b) => a - b);
+    return { M, ks, lab: ks.map(k => semanal ? rotSemana(k).replace(/<br>.*$/, '') + ' ' + rotSemana(k).replace(/^.*">|<\/span>/g, '').split('–')[0]
+      : String(k % 100).padStart(2, '0') + '/' + String(Math.floor(k / 100)).padStart(2, '0')) };
+  }
+  function grafDia(f) {
+    const { M, ks, lab } = porDia(T.D.filter(r => passa(r, f, { semCid: true, semEmb: true })), !f.mes);
+    $('tDia').textContent = f.mes ? `📈 Evolução diária · ${MESES[f.mes - 1]}` : '📈 Evolução semanal · ano todo (escolha um mês para ver dia a dia)';
+    graf('chDia', { type: 'bar', data: { labels: lab, datasets: [
+      { type: 'line', label: 'SLA Anjun %', data: ks.map(k => pct(sa(M.get(k)))), borderColor: '#1F2937', backgroundColor: '#1F2937', yAxisID: 'y1', tension: .3, pointRadius: f.mes ? 3 : 0, borderWidth: 2, spanGaps: true },
+      { type: 'line', label: 'SLA Base %', data: ks.map(k => pct(sb(M.get(k)))), borderColor: '#0EA5E9', backgroundColor: '#0EA5E9', borderDash: [6, 4], yAxisID: 'y1', tension: .3, pointRadius: 0, borderWidth: 2, spanGaps: true },
+      { type: 'line', label: 'Meta 98%', data: ks.map(() => 98), borderColor: '#10B981', borderDash: [2, 3], pointRadius: 0, yAxisID: 'y1' },
+      { label: 'Recebidos', data: ks.map(k => M.get(k).rec), backgroundColor: '#3B82F6' },
+      { label: 'Entregues', data: ks.map(k => M.get(k).ent), backgroundColor: '#10B981' },
+      { label: 'Chegou vencido', data: ks.map(k => M.get(k).cv), backgroundColor: '#EF4444' }] },
+      options: OPT({ plugins: { legend: LEG, tooltip: { callbacks: { label: c => `${c.dataset.label}: ${c.dataset.yAxisID === 'y1' ? (c.raw == null ? '—' : String(c.raw).replace('.', ',') + '%') : nf(c.raw)}` } } },
+        scales: { x: { ticks: { maxRotation: 0, autoSkip: true, font: { size: 10 } } }, y: { position: 'left' }, y1: { position: 'right', suggestedMin: 60, max: 100, grid: { drawOnChartArea: false } } } }) });
+  }
+
+  function grafMes(f) {
+    const tot = soma(fonte(f, { todosMeses: true })).get('_') || { m: {} };
+    const lab = MESES_ON.map(m => MESES[m - 1]);
+    const ds = [
+      { label: f.base || f.uf || 'Regional', data: MESES_ON.map(m => pct(sa(tot.m[m]))), borderColor: '#1F2937', backgroundColor: '#1F2937', borderWidth: 3, tension: .25, spanGaps: true },
+      { label: 'SLA Base %', data: MESES_ON.map(m => pct(sb(tot.m[m]))), borderColor: '#0EA5E9', backgroundColor: '#0EA5E9', borderDash: [6, 4], tension: .25, spanGaps: true },
+      { label: 'Meta 98%', data: MESES_ON.map(() => 98), borderColor: '#10B981', borderDash: [2, 3], pointRadius: 0 }];
+    if (!f.uf && !f.base && !f.cid) {
+      const porUf = soma(fonte(f, { todosMeses: true }), r => r.uf);
+      [...porUf.keys()].sort().forEach(u => ds.push({ label: u, data: MESES_ON.map(m => pct(sa(porUf.get(u).m[m]))), borderColor: CORES_UF[u] || '#9CA3AF',
+        backgroundColor: CORES_UF[u] || '#9CA3AF', borderWidth: 1.2, pointRadius: 2, tension: .25, spanGaps: true }));
+    }
+    graf('chEvo', { type: 'line', data: { labels: lab, datasets: ds },
+      options: OPT({ plugins: { legend: { labels: { boxWidth: 10, font: { size: 10 } } }, tooltip: tipP }, scales: { y: { suggestedMin: 50, max: 100 } } }) });
+    graf('chVol', { type: 'bar', data: { labels: lab, datasets: [
+      { label: 'Pacotes com prazo', data: MESES_ON.map(m => (tot.m[m] || {}).p || 0), backgroundColor: '#93C5FD' },
+      { label: 'Recebidos', data: MESES_ON.map(m => (tot.m[m] || {}).rec || 0), backgroundColor: '#3B82F6' },
+      { label: 'Entregues', data: MESES_ON.map(m => (tot.m[m] || {}).ent || 0), backgroundColor: '#10B981' },
+      { label: 'Chegou vencido', data: MESES_ON.map(m => (tot.m[m] || {}).cv || 0), backgroundColor: '#F59E0B' }] },
+      options: OPT({ plugins: { legend: LEG, tooltip: tipN } }) });
+    graf('chGap', { type: 'bar', data: { labels: lab, datasets: [
+      { label: 'Faltaram p/ 98%', data: MESES_ON.map(m => falta(tot.m[m])), backgroundColor: MESES_ON.map(m => m === f.mes ? '#B91C1C' : '#F87171') },
+      { label: 'Chegou vencido', data: MESES_ON.map(m => (tot.m[m] || {}).cv || 0), backgroundColor: '#FCD34D' }] },
+      options: OPT({ plugins: { legend: LEG, tooltip: tipN } }) });
+  }
+
+  function ocorrencias(f) {
+    const rows = T.O.filter(r => passa(r, f, { semCid: true, semEmb: true }));
+    const M = {}; let tot = 0;
+    rows.forEach(r => { M[r.mot] = (M[r.mot] || 0) + r.p; tot += r.p; });
+    const l = Object.entries(M).sort((a, b) => b[1] - a[1]);
+    const top = l.slice(0, 10);
+    const base = (soma(fonte(f, { semEmb: true })).get('_') || { t: z() }).t.p;
+    $('mOco').textContent = `${nf(tot)} ocorrências · ${rotP(f)}`;
+    graf('chOco', { type: 'bar', data: { labels: top.map(x => x[0].length > 28 ? x[0].slice(0, 27) + '…' : x[0]), datasets: [{ label: 'Pacotes', data: top.map(x => x[1]), backgroundColor: '#EF4444' }] },
+      options: OPT({ indexAxis: 'y', plugins: { legend: { display: false }, tooltip: { callbacks: { title: c => top[c[0].dataIndex][0], label: c => nf(c.raw) } } }, scales: { y: { ticks: { font: { size: 10 } } } } }) });
+    $('lOco').innerHTML = l.length ? l.map(x => `<div title="${esc(x[0])}"><span>${esc(x[0].length > 26 ? x[0].slice(0, 25) + '…' : x[0])}</span><span><b>${nf(x[1])}</b> <span class="sub">${pc(base ? x[1] / base : null)}</span></span></div>`).join('')
+      : '<div class="sub">Sem ocorrências no filtro.</div>';
+  }
+
+  function linhasRank(M, totP) {
+    return [...M.values()].filter(o => o.t.p || o.t.rec).map(o => Object.assign({ k: o.k, uf: o.uf, base: o.base, sa: sa(o.t), sb: sb(o.t), falta: falta(o.t),
+      imp: totP ? (o.t.p - o.t.ok) / totP : null, falhas: o.t.p - o.t.ok }, o.t));
+  }
+  const COLS_RANK = (nome, f) => [
+    { t: nome, v: l => l.k.split('|')[0], f: 'b' }, { t: 'UF', v: l => l.uf, f: 'txt' },
+    { t: 'SLA Anjun', v: l => l.sa, f: 'pct' }, { t: 'SLA Base', v: l => l.sb, f: 'pct' },
+    { t: 'Recebido', v: l => l.rec }, { t: 'Entregue', v: l => l.ent },
+    { t: 'Não entregue', v: l => f.emb ? null : l.ne, f: 'nr' }, { t: 'Chegou venc.', v: l => l.cv, f: 'nsub', s: l => l.p ? l.cv / l.p : null },
+    { t: 'Pacotes', v: l => l.p }, { t: 'Faltam p/ 98%', v: l => l.falta, f: 'nr' }, { t: 'Imp. SLA', v: l => l.imp == null ? null : -l.imp, f: 'pp' }];
+  function rankBases(f) {
+    const rows = fonte(f), totP = rows.reduce((s, r) => s + r.p, 0);
+    tabela('rb', COLS_RANK('Base', f), linhasRank(soma(rows, r => r.base), totP), { col: 2, dir: 1, click: l => filtrarBase(l.k), sel: l => l.k === f.base });
+  }
+  function rankCidades(f) {
+    const rows = T.C.filter(r => passa(r, f, { semEmb: true })), totP = rows.reduce((s, r) => s + r.p, 0);
+    tabela('rc', COLS_RANK('Cidade', {}), linhasRank(soma(rows, r => r.cid + '|' + r.uf), totP), { col: 2, dir: 1, click: l => filtrarCid(l.k.split('|')[0]), sel: l => l.k.split('|')[0] === f.cid });
+  }
+
+  // matriz X × meses (ignora o filtro de período)
+  function matriz() {
+    const f = F(), ind = $('fInd').value, meses = MESES_ON;
+    const chave = { uf: r => r.uf, base: r => r.base, cid: r => r.cid, emb: r => r.emb }[ABA];
+    let rows;
+    if (ABA === 'emb') rows = T.M.filter(r => r.emb !== 'N/D' && passa(r, f, { semCid: true, semEmb: true, todosMeses: true }));
+    else if (ABA === 'cid') rows = T.C.filter(r => passa(r, f, { semEmb: true, todosMeses: true }));
+    else rows = fonte(f, { todosMeses: true });
     const M = soma(rows, chave);
-    $('tTitulo').textContent = { uf: 'Estados × meses', base: 'Bases × meses', emb: 'Embarcadores × meses (ignora o filtro de embarcador)' }[ABA];
-    const val = o => !o ? null : (ind === 'a' ? sa(o) : ind === 'b' ? sb(o) : ind === 'p' ? o.p : o.cv);
-    const fmt = x => x == null ? '—' : (ind === 'a' || ind === 'b' ? pc(x) : nf(x));
-    let linhas = [...M.values()].filter(o => o.t.p || o.t.pb).map(o => {
+    $('tTitulo').textContent = { uf: 'Estados × meses', base: 'Bases × meses', cid: 'Cidades × meses', emb: 'Embarcadores × meses (ignora o filtro de embarcador)' }[ABA];
+    const val = o => !o ? null : (ind === 'a' ? sa(o) : ind === 'b' ? sb(o) : ind === 'falta' ? falta(o) : o[ind]);
+    const pctInd = ind === 'a' || ind === 'b', ruim = ind === 'cv' || ind === 'falta';
+    const fmt = x => x == null ? '—' : (pctInd ? pc(x) : nf(x));
+    let linhas = [...M.values()].filter(o => o.t.p || o.t.pb || o.t.rec).map(o => {
       const vs = meses.map(m => val(o.m[m]));
-      const ult = vs[vs.length - 1], ant = vs[vs.length - 2];
-      return { k: o.k, vs, ano: val(o.t), d: ult != null && ant != null ? ult - ant : null, vol: o.t.p };
+      const ok = vs.filter(x => x != null);
+      return { k: o.k, vs, ano: val(o.t), d: ok.length >= 2 ? ok[ok.length - 1] - ok[ok.length - 2] : null, vol: o.t.p };
     });
-    const nCols = meses.length + 4;
-    if (ORD.col >= 0) {
-      const get = l => ORD.col === 0 ? l.k : ORD.col <= meses.length ? l.vs[ORD.col - 1] : ORD.col === meses.length + 1 ? l.ano : ORD.col === meses.length + 2 ? l.d : l.vol;
-      linhas.sort((a, b) => { const x = get(a), y = get(b); if (x == null) return 1; if (y == null) return -1; return (typeof x === 'string' ? x.localeCompare(y) : x - y) * ORD.dir; });
+    const o = ORD.tbl || { col: -1, dir: -1 };
+    if (o.col >= 0) {
+      const get = l => o.col === 0 ? l.k : o.col <= meses.length ? l.vs[o.col - 1] : o.col === meses.length + 1 ? l.ano : o.col === meses.length + 2 ? l.d : l.vol;
+      linhas.sort((a, b) => { const x = get(a), y = get(b); if (x == null) return 1; if (y == null) return -1; return (typeof x === 'string' ? x.localeCompare(y) : x - y) * o.dir; });
     } else linhas.sort((a, b) => ABA === 'uf' ? a.k.localeCompare(b.k) : b.vol - a.vol);
-    const pctInd = ind === 'a' || ind === 'b';
-    let h = '<thead><tr>' + [{ uf: 'Estado', base: 'Base', emb: 'Embarcador' }[ABA], ...meses.map(m => MESES[m - 1]), 'ANO', 'Δ ÚLT.', 'PACOTES ANO']
-      .map((t, i) => `<th data-c="${i}">${t}${ORD.col === i ? (ORD.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('') + '</tr></thead><tbody>';
-    linhas.slice(0, 400).forEach(l => {
+    let h = '<thead><tr>' + [{ uf: 'Estado', base: 'Base', cid: 'Cidade', emb: 'Embarcador' }[ABA], ...meses.map(m => MESES[m - 1]), 'ANO', 'Δ ÚLT.', 'PACOTES ANO']
+      .map((t, i) => `<th data-c="${i}">${t}${o.col === i ? (o.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('') + '</tr></thead><tbody>';
+    linhas.slice(0, 500).forEach(l => {
       h += `<tr class="${ABA === 'emb' && DEST.includes(l.k) ? 'dest' : ''}" data-k="${esc(l.k)}" style="cursor:pointer"><td><b>${esc(l.k)}</b></td>` +
-        l.vs.map(x => `<td class="${pctInd ? cls(x) : ''}">${fmt(x)}</td>`).join('') +
+        l.vs.map((x, i) => `<td class="${pctInd ? cls(x) : ''}" style="${meses[i] === f.mes ? 'outline:2px solid #1F2937;outline-offset:-2px' : ''}">${fmt(x)}</td>`).join('') +
         `<td class="${pctInd ? cls(l.ano) : ''}"><b>${fmt(l.ano)}</b></td>` +
-        `<td class="${l.d == null ? '' : (l.d >= 0 ? (ind === 'cv' ? 'down' : 'up') : (ind === 'cv' ? 'up' : 'down'))}">${l.d == null ? '—' : (l.d > 0 ? '+' : '') + (pctInd ? (l.d * 100).toFixed(1).replace('.', ',') + ' pp' : nf(l.d))}</td>` +
+        `<td class="${l.d == null || l.d === 0 ? '' : ((l.d > 0) !== ruim ? 'up' : 'down')}">${l.d == null ? '—' : (pctInd ? pp(l.d) : (l.d > 0 ? '+' : '') + nf(l.d))}</td>` +
         `<td>${nf(l.vol)}</td></tr>`;
     });
-    if (!linhas.length) h += `<tr><td colspan="${nCols}" style="text-align:center;color:#9CA3AF">Nenhum dado para os filtros atuais.</td></tr>`;
+    if (!linhas.length) h += `<tr><td colspan="${meses.length + 4}" style="text-align:center;color:#9CA3AF">Nenhum dado para os filtros atuais.</td></tr>`;
     $('tbl').innerHTML = h + '</tbody>';
-    $('tbl').querySelectorAll('th').forEach(th => th.onclick = () => { const c = +th.dataset.c; ORD = { col: c, dir: ORD.col === c ? -ORD.dir : -1 }; tabela(meses); });
+    $('tbl').querySelectorAll('th').forEach(th => th.onclick = () => { const c = +th.dataset.c; ORD.tbl = { col: c, dir: o.col === c ? -o.dir : -1 }; matriz(); });
     $('tbl').querySelectorAll('tr[data-k]').forEach(tr => tr.onclick = () => {
       const k = tr.dataset.k;
-      if (ABA === 'uf') { $('fUF').value = k; montarBases(); } else if (ABA === 'base') $('fBase').value = k; else $('fEmb').value = k;
+      if (ABA === 'uf') { $('fUF').value = k; montarBases(); }
+      else if (ABA === 'base') { $('fBase').value = k; montarCidades(); }
+      else if (ABA === 'cid') $('fCid').value = k;
+      else $('fEmb').value = k;
       render();
     });
+  }
+
+  // ================= DESEMPENHO DIÁRIO (malha) =================
+  // colunas: dias do mês escolhido + MÊS; ou "Ano todo": meses + ANO
+  // semana ISO (seg–dom) do dia mes/dia do ano atual
+  const ANO = new Date().getFullYear();
+  function semana(mes, dia) {
+    const d = new Date(Date.UTC(ANO, mes - 1, dia)); const wd = d.getUTCDay() || 7;
+    d.setUTCDate(d.getUTCDate() + 4 - wd);
+    return Math.ceil(((d - Date.UTC(d.getUTCFullYear(), 0, 1)) / 864e5 + 1) / 7);
+  }
+  function rotSemana(w) {   // "S44 26/10–01/11"
+    const j4 = new Date(Date.UTC(ANO, 0, 4)), seg = new Date(j4); seg.setUTCDate(j4.getUTCDate() - ((j4.getUTCDay() || 7) - 1) + (w - 1) * 7);
+    const dom = new Date(seg); dom.setUTCDate(seg.getUTCDate() + 6);
+    const dm = d => String(d.getUTCDate()).padStart(2, '0') + '/' + String(d.getUTCMonth() + 1).padStart(2, '0');
+    return `S${w}<br><span class="sub">${dm(seg)}–${dm(dom)}</span>`;
+  }
+  function colunasMalha(f, rows) {
+    const g = $('fGran').value || (f.mes ? 'dia' : 'mes');
+    const tot = f.mes ? MESES[f.mes - 1] : 'ANO';
+    const no = f.mes ? rows.filter(r => r.mes === f.mes) : rows;
+    if (g === 'dia') {
+      const ks = [...new Set(no.filter(r => r.dia).map(r => r.mes * 100 + r.dia))].sort((a, b) => a - b);
+      return { g, keys: ks, lab: ks.map(k => String(k % 100).padStart(2, '0') + '/' + String(Math.floor(k / 100)).padStart(2, '0')), sub: r => r.mes * 100 + r.dia, tot };
+    }
+    if (g === 'semana') {
+      const ks = [...new Set(no.filter(r => r.dia).map(r => semana(r.mes, r.dia)))].sort((a, b) => a - b);
+      return { g, keys: ks, lab: ks.map(rotSemana), sub: r => semana(r.mes, r.dia), tot };
+    }
+    const ms = f.mes ? [f.mes] : MESES_ON;
+    return { g, keys: ms, lab: ms.map(m => MESES[m - 1]), sub: r => r.mes, tot };
+  }
+  const IND_MALHA = [
+    ['🎯 SLA Anjun %', o => sa(o), 'pct'], ['🏢 SLA Base %', o => sb(o), 'pct'],
+    ['📦 META (pacotes com prazo)', o => o.p], ['✅ No prazo', o => o.ok], ['❌ FALHAS (fora do prazo)', o => o.p - o.ok, 'r'],
+    ['🎯 Faltam p/ 98%', o => falta(o), 'r'], ['🚫 Não entregue', o => o.ne, 'r'], ['📥 Recebido (entradas)', o => o.rec],
+    ['📤 Entregue', o => o.ent], ['⏰ Chegou vencido', o => o.cv, 'r'], ['⚠️ Ocorrências', o => o.oco]];
+  function malha(f) {
+    let rows, ind = IND_MALHA;
+    if (f.emb) {   // por embarcador so existe estado x dia
+      rows = T.DE.filter(r => passa(r, f, { semBase: true, semCid: true, todosMeses: true }));
+      ind = IND_MALHA.filter(i => /SLA Anjun|META|No prazo|FALHAS|Faltam|Chegou/.test(i[0]));
+    } else rows = T.D.filter(r => passa(r, f, { semCid: true, semEmb: true, todosMeses: true }));
+    const col = colunasMalha(f, rows);
+    const filtro = f.mes ? rows.filter(r => r.mes === f.mes) : rows;
+    const tot = soma(filtro, null, col.sub).get('_') || { m: {}, t: z() };
+    $('tMalha').textContent = `🗓️ Desempenho ${{ dia: 'diário', semana: 'semanal', mes: 'mensal' }[col.g]} · ${f.mes ? MESES[f.mes - 1] : 'ano todo'} · ${f.emb || f.base || f.uf || 'Regional'}`;
+    let h = '<thead><tr><th>Indicador</th>' + col.lab.map(l => `<th>${l}</th>`).join('') + `<th class="tot">${col.tot}</th></tr></thead><tbody>`;
+    const linhasCsv = [];
+    ind.forEach(([nome, fn, tipo]) => {
+      const vs = col.keys.map(k => tot.m[k] ? fn(tot.m[k]) : null), t = fn(tot.t);
+      linhasCsv.push({ k: nome, vs, t });
+      const fmt = x => x == null ? '—' : (tipo === 'pct' ? pc(x) : nf(x));
+      const c = x => tipo === 'pct' ? cls(x) : (tipo === 'r' && x ? 't3' : '');
+      h += `<tr><td><b>${nome}</b></td>` + vs.map(x => `<td class="${c(x)}">${fmt(x)}</td>`).join('') + `<td class="tot ${c(t)}">${fmt(t)}</td></tr>`;
+    });
+    $('malha').innerHTML = h + '</tbody>';
+    RANK.malha = { cols: [{ t: 'Indicador', v: l => l.k }].concat(col.lab.map((lb, i) => ({ t: lb.replace('<br>', ' '), v: l => l.vs[i] }))).concat([{ t: col.tot, v: l => l.t }]), linhas: linhasCsv };
+  }
+  function basesDia(f) {
+    const rows = T.D.filter(r => passa(r, f, { semCid: true, semEmb: true, semBase: true, todosMeses: true }));
+    const col = colunasMalha(f, rows);
+    const filtro = f.mes ? rows.filter(r => r.mes === f.mes) : rows;
+    const M = soma(filtro, r => r.base, col.sub);
+    const L = [...M.values()].filter(o => o.t.p).sort((a, b) => (b.t.p - b.t.ok) - (a.t.p - a.t.ok));
+    $('mBD').textContent = `SLA Anjun % por ${{ dia: 'dia do prazo', semana: 'semana do prazo', mes: 'mês' }[col.g]} · ordenado pelas bases com mais falhas · clique na base para filtrar`;
+    let h = '<thead><tr><th>Base</th><th>UF</th>' + col.lab.map(l => `<th>${l}</th>`).join('') + `<th class="tot">${col.tot}</th><th>Falhas</th></tr></thead><tbody>`;
+    L.slice(0, 300).forEach(o => {
+      h += `<tr data-k="${esc(o.k)}" class="${o.k === f.base ? 'sel' : ''}" style="cursor:pointer"><td><b>${esc(o.k)}</b></td><td>${esc(o.uf)}</td>` +
+        col.keys.map(k => { const x = sa(o.m[k]); return `<td class="${cls(x)}" title="${o.m[k] ? nf(o.m[k].p) + ' pacotes' : ''}">${pc(x)}</td>`; }).join('') +
+        `<td class="tot ${cls(sa(o.t))}">${pc(sa(o.t))}</td><td class="t3">${nf(o.t.p - o.t.ok)}</td></tr>`;
+    });
+    $('basesDia').innerHTML = h + '</tbody>';
+    $('basesDia').querySelectorAll('tr[data-k]').forEach(tr => tr.onclick = () => filtrarBase(tr.dataset.k));
+  }
+
+  // ================= EMBARCADORES =================
+  function embarcadores(f) {
+    const rows = T.M.filter(r => r.emb !== 'N/D' && passa(r, f, { semCid: true, semEmb: true }));
+    const totP = rows.reduce((s, r) => s + r.p, 0), totFal = rows.reduce((s, r) => s + r.p - r.ok, 0);
+    const M = soma(rows, r => r.emb);
+    const L = [...M.values()].filter(o => o.t.p).map(o => Object.assign({ k: o.k, sa: sa(o.t), sb: sb(o.t), falhas: o.t.p - o.t.ok, falta: falta(o.t),
+      vol: totP ? o.t.p / totP : null, imp: totP ? -(o.t.p - o.t.ok) / totP : null, pfal: totFal ? (o.t.p - o.t.ok) / totFal : null,
+      impCv: totP ? -o.t.cv / totP : null }, o.t));
+    $('mEmb').textContent = `${rotP(f)} · ${nf(totP)} pacotes com embarcador`;
+    const top = L.slice().sort((a, b) => b.p - a.p).slice(0, 12);
+    graf('chEmb', { type: 'bar', data: { labels: top.map(l => l.k.length > 16 ? l.k.slice(0, 15) + '…' : l.k), datasets: [
+      { label: 'SLA Anjun %', data: top.map(l => pct(l.sa)), backgroundColor: top.map(l => l.k === 'SHEIN' ? '#111827' : l.k === 'TIKTOK' ? '#F43F5E' : '#93C5FD') },
+      { label: 'SLA Base %', data: top.map(l => pct(l.sb)), backgroundColor: '#6EE7B7' },
+      { type: 'line', label: 'Meta 98%', data: top.map(() => 98), borderColor: '#10B981', borderDash: [3, 3], pointRadius: 0 }] },
+      options: OPT({ plugins: { legend: LEG, tooltip: tipP }, scales: { y: { suggestedMin: 40, max: 100 }, x: { ticks: { font: { size: 10 } } } } }) });
+    const topPP = L.slice().sort((a, b) => a.imp - b.imp).slice(0, 10);
+    graf('chPP', { type: 'bar', data: { labels: topPP.map(l => l.k.length > 18 ? l.k.slice(0, 17) + '…' : l.k), datasets: [
+      { label: 'Chegou vencido', data: topPP.map(l => -l.impCv * 100), backgroundColor: '#F59E0B' },
+      { label: 'Outras falhas (operação)', data: topPP.map(l => (l.impCv - l.imp) * 100), backgroundColor: '#3B82F6' }] },
+      options: OPT({ indexAxis: 'y', plugins: { legend: LEG, tooltip: { callbacks: { label: c => `${c.dataset.label}: ${c.raw.toFixed(2).replace('.', ',')} pp` } } },
+        scales: { x: { stacked: true, title: { display: true, text: 'pontos percentuais tirados do SLA geral' } }, y: { stacked: true, ticks: { font: { size: 10 } } } } }) });
+    tabela('re', [
+      { t: 'Embarcador', v: l => l.k, f: 'b' }, { t: 'Volume SLA', v: l => l.p }, { t: '% Vol.', v: l => l.vol, f: 'pctn' },
+      { t: 'SLA Anjun %', v: l => l.sa, f: 'pct' }, { t: 'SLA Base %', v: l => l.sb, f: 'pct' }, { t: 'Falhas', v: l => l.falhas, f: 'nr' },
+      { t: 'pp no SLA geral', v: l => l.imp, f: 'pp' }, { t: '% das falhas', v: l => l.pfal, f: 'pctn' },
+      { t: 'Chegou venc.', v: l => l.cv, f: 'nsub', s: l => l.p ? l.cv / l.p : null }, { t: 'Entregues', v: l => l.ent }, { t: 'Gap p/ 98%', v: l => l.falta, f: 'nr' }
+    ].map(c => c.f === 'pctn' ? Object.assign(c, { f: 'sit', v0: c.v, v: (cv => l => cv(l))(c.v) }) : c), L,
+      { col: 1, click: l => filtrarEmb(l.k), dest: l => DEST.includes(l.k), sel: l => l.k === f.emb });
+    // % Vol. e % das falhas: mostrar como % simples
+    RANK.re.cols.forEach(c => { if (c.v0) c.v = c.v0; });
+    $('re').querySelectorAll('tbody tr').forEach(tr => {
+      const l = L[+tr.dataset.i]; if (!l) return;
+      tr.children[2].textContent = pc(l.vol); tr.children[7].textContent = pc(l.pfal);
+    });
+
+    // evolução diária: geral × destaques (estado x dia; ignora base e cidade)
+    const dRows = T.DE.filter(r => passa(r, f, { semBase: true, semCid: true, semEmb: true }));
+    const { M: G, ks, lab } = porDia(dRows, !f.mes);
+    const emb = [...new Set([...DEST, f.emb].filter(Boolean))];
+    const ds = [{ label: 'GERAL', data: ks.map(k => pct(sa(G.get(k)))), borderColor: '#9CA3AF', backgroundColor: '#9CA3AF', borderDash: [5, 4], tension: .3, pointRadius: f.mes ? 3 : 0, spanGaps: true }];
+    emb.forEach((e, i) => { const { M: E } = porDia(dRows.filter(r => r.emb === e), !f.mes);
+      ds.push({ label: e, data: ks.map(k => pct(sa(E.get(k)))), borderColor: CORES_EMB[i % CORES_EMB.length], backgroundColor: CORES_EMB[i % CORES_EMB.length], tension: .3, pointRadius: f.mes ? 3 : 0, borderWidth: 2, spanGaps: true }); });
+    ds.push({ label: 'Meta 98%', data: ks.map(() => 98), borderColor: '#10B981', borderDash: [2, 3], pointRadius: 0 });
+    $('tEmbDia').textContent = `📈 Evolução diária do SLA Anjun — ${emb.join(', ')} × geral · ${f.mes ? MESES[f.mes - 1] : 'ano todo'}`;
+    graf('chEmbDia', { type: 'line', data: { labels: lab, datasets: ds },
+      options: OPT({ plugins: { legend: LEG, tooltip: tipP }, scales: { y: { suggestedMin: 60, max: 100 }, x: { ticks: { maxRotation: 0, autoSkip: true, font: { size: 10 } } } } }) });
+
+    // mapa de calor base × embarcador
+    const embs = L.slice().sort((a, b) => (DEST.includes(b.k) - DEST.includes(a.k)) || b.p - a.p).slice(0, 10).map(l => l.k);
+    const B = soma(rows, r => r.base, r => r.emb);
+    const bases = [...B.values()].filter(o => o.t.p).sort((a, b) => (b.t.p - b.t.ok) - (a.t.p - a.t.ok)).slice(0, 150);
+    const cel = o => { if (!o || !o.p) return '<td style="color:#D1D5DB">—</td>'; const x = sa(o);
+      return `<td><div class="hm ${cls(x)}">${pc(x)}<small>${nf(o.p - o.ok)} falhas</small></div></td>`; };
+    let h = '<thead><tr><th>Base</th><th>TOTAL</th>' + embs.map(e => `<th>${esc(e)}</th>`).join('') + '</tr></thead><tbody>';
+    bases.forEach(o => { h += `<tr><td><b>${esc(o.k)}</b></td>${cel(o.t)}` + embs.map(e => cel(o.m[e]).replace('<td>', `<td data-b="${esc(o.k)}" data-e="${esc(e)}" style="cursor:pointer">`)).join('') + '</tr>'; });
+    if (!bases.length) h += `<tr><td colspan="${embs.length + 2}" style="text-align:center;color:#9CA3AF">Sem embarcador nos BDs deste período.</td></tr>`;
+    $('heat').innerHTML = h + '</tbody>';
+    $('heat').querySelectorAll('td[data-b]').forEach(td => td.onclick = () => { $('fBase').value = td.dataset.b; $('fEmb').value = td.dataset.e; montarCidades(); render(); });
+  }
+
+  // ================= OFENSORES =================
+  function ofensores(f) {
+    const rows = fonte(f, { semEmb: true }), totP = rows.reduce((s, r) => s + r.p, 0);
+    const imp = o => totP ? -(o.p - o.ok) / totP : null;
+    const LB = [...soma(rows, r => r.base).values()].filter(o => o.t.p).map(o => Object.assign({ k: o.k, uf: o.uf }, o.t));
+    tabela('ob', [
+      { t: 'Base', v: l => l.k, f: 'b' }, { t: 'UF', v: l => l.uf, f: 'txt' }, { t: 'Total demanda', v: l => l.p },
+      { t: 'Volume de falhas (NOK)', v: l => l.p - l.ok, f: 'nr' }, { t: 'pp no SLA geral', v: l => imp(l), f: 'pp' },
+      { t: 'SLA Anjun %', v: l => sa(l), f: 'pct' }, { t: 'SLA Base %', v: l => sb(l), f: 'pct' },
+      { t: 'Chegou vencido', v: l => l.cv, f: 'nsub', s: l => l.p ? l.cv / l.p : null }, { t: 'Não entregue', v: l => l.ne, f: 'nsub', s: l => l.p ? l.ne / l.p : null },
+      { t: 'Faltam p/ 98%', v: l => falta(l), f: 'nr' }], LB, { col: 3, click: l => filtrarBase(l.k), sel: l => l.k === f.base });
+
+    const mrows = T.MO.filter(r => passa(r, f, { semCid: true, semEmb: true }));
+    const LM = [...soma(mrows, r => r.base + '|' + r.drv).values()].filter(o => o.t.p || o.t.ent).map(o => Object.assign({ k: o.k, base: o.base, drv: o.k.split('|')[1] }, o.t));
+    tabela('om', [
+      { t: 'Base', v: l => l.base, f: 'txt' }, { t: 'Condutor', v: l => l.drv, f: 'b' }, { t: 'Demanda', v: l => l.p },
+      { t: 'Falhas (NOK)', v: l => l.p - l.ok, f: 'nr' }, { t: 'SLA %', v: l => sa(l), f: 'pct' }, { t: 'Entregues', v: l => l.ent },
+      { t: 'Chegou venc.', v: l => l.cv }, { t: 'Não entregue', v: l => l.ne, f: 'nr' }], LM, { col: 3, click: l => filtrarBase(l.base) });
+
+    const crows = T.C.filter(r => passa(r, f, { semEmb: true }));
+    const LC = [...soma(crows, r => r.base + '|' + r.cid).values()].filter(o => o.t.p).map(o => Object.assign({ k: o.k, base: o.base, cid: o.k.split('|')[1] }, o.t));
+    tabela('oc', [
+      { t: 'Base de origem', v: l => l.base, f: 'txt' }, { t: 'Município destino', v: l => l.cid, f: 'b' }, { t: 'Volume', v: l => l.p },
+      { t: 'Falhas (NOK)', v: l => l.p - l.ok, f: 'nr' }, { t: 'SLA %', v: l => sa(l), f: 'pct' }, { t: 'Chegou venc.', v: l => l.cv }, { t: 'Não entregue', v: l => l.ne, f: 'nr' }],
+      LC, { col: 3, click: l => filtrarCid(l.cid) });
+
+    const hrows = T.H.filter(r => passa(r, f, { semBase: true, semCid: true, semEmb: true }));
+    const hTot = hrows.reduce((s, r) => s + r.p, 0);
+    const LH = [...soma(hrows, r => r.hub).values()].filter(o => o.t.p).map(o => Object.assign({ k: o.k }, o.t));
+    tabela('oh', [
+      { t: 'HUB de trânsito', v: l => l.k, f: 'b' }, { t: 'Pacotes SLA', v: l => l.p },
+      { t: 'Chegou vencido', v: l => l.cv, f: 'nr' }, { t: '% CV', v: l => l.p ? l.cv / l.p : null, f: 'sit' },
+      { t: 'pp no SLA (próprio)', v: l => l.p ? -l.cv / l.p : null, f: 'pp' }, { t: 'pp no SLA geral', v: l => hTot ? -l.cv / hTot : null, f: 'pp' },
+      { t: 'SLA real', v: l => sa(l), f: 'pct' }, { t: 'SLA sem CV', v: l => l.p ? (l.ok + 0) / Math.max(1, l.p - l.cv) : null, f: 'pct' }], LH, { col: 2 });
+    $('oh').querySelectorAll('tbody tr[data-i]').forEach(tr => { const l = LH[+tr.dataset.i]; if (l) tr.children[3].textContent = pc(l.p ? l.cv / l.p : null); });
   }
 </script>
 </body>
