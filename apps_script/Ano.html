@@ -133,7 +133,7 @@
   <div class="sec" id="s-diario">
     <div class="panel">
       <div class="ph"><span id="tMalha">🗓️ Desempenho diário</span><span style="display:flex;gap:8px;align-items:center">
-        <select id="fGran" style="padding:4px 8px"><option value="">Colunas: automático</option><option value="dia">Colunas: dia</option><option value="semana">Colunas: semana</option><option value="mes">Colunas: mês</option></select>
+        <select id="fGran" style="padding:4px 8px"><option value="">Colunas: automático</option><option value="diames">Colunas: dia + total do mês</option><option value="dia">Colunas: dia</option><option value="semana">Colunas: semana</option><option value="mes">Colunas: mês</option></select>
         <button class="btn-mini" onclick="csv('malha')">⬇ CSV</button></span></div>
       <div class="sc"><table id="malha"></table></div>
     </div>
@@ -506,10 +506,19 @@
     const dm = d => String(d.getUTCDate()).padStart(2, '0') + '/' + String(d.getUTCMonth() + 1).padStart(2, '0');
     return `S${w}<br><span class="sub">${dm(seg)}–${dm(dom)}</span>`;
   }
-  function colunasMalha(f, rows) {
-    const g = $('fGran').value || (f.mes ? 'dia' : 'mes');
+  function colunasMalha(f, rows, auto) {
+    const g = $('fGran').value || (f.mes ? 'dia' : auto);
     const tot = f.mes ? MESES[f.mes - 1] : 'ANO';
     const no = f.mes ? rows.filter(r => r.mes === f.mes) : rows;
+    if (g === 'diames') {   // dias do ano, com uma coluna de total depois de cada mês
+      const ks = [...new Set(no.filter(r => r.dia).map(r => r.mes * 100 + r.dia))].sort((a, b) => a - b), keys = [], lab = [], tc = [];
+      ks.forEach((k, i) => {
+        keys.push(k); lab.push(String(k % 100).padStart(2, '0') + '/' + String(Math.floor(k / 100)).padStart(2, '0')); tc.push(false);
+        const m = Math.floor(k / 100);
+        if (i === ks.length - 1 || Math.floor(ks[i + 1] / 100) !== m) { keys.push('M' + m); lab.push(MESES[m - 1]); tc.push(true); }
+      });
+      return { g, keys, lab, tc, sub: r => r.mes * 100 + r.dia, tot };
+    }
     if (g === 'dia') {
       const ks = [...new Set(no.filter(r => r.dia).map(r => r.mes * 100 + r.dia))].sort((a, b) => a - b);
       return { g, keys: ks, lab: ks.map(k => String(k % 100).padStart(2, '0') + '/' + String(Math.floor(k / 100)).padStart(2, '0')), sub: r => r.mes * 100 + r.dia, tot };
@@ -520,6 +529,12 @@
     }
     const ms = f.mes ? [f.mes] : MESES_ON;
     return { g, keys: ms, lab: ms.map(m => MESES[m - 1]), sub: r => r.mes, tot };
+  }
+  // soma os dias de cada mês nas chaves 'M<mes>' (colunas de total do modo dia + mês)
+  function totaisMes(o) {
+    Object.keys(o.m).forEach(k => { if (k[0] === 'M') return; const mk = 'M' + Math.floor(k / 100), t = o.m[mk] || (o.m[mk] = z());
+      CAMPOS.forEach(c => t[c] += o.m[k][c]); });
+    return o;
   }
   const IND_MALHA = [
     ['🎯 SLA Anjun %', o => sa(o), 'pct'], ['🏢 SLA Base %', o => sb(o), 'pct'],
@@ -532,33 +547,37 @@
       rows = T.DE.filter(r => passa(r, f, { semBase: true, semCid: true, todosMeses: true }));
       ind = IND_MALHA.filter(i => /SLA Anjun|META|No prazo|FALHAS|Faltam|Chegou/.test(i[0]));
     } else rows = T.D.filter(r => passa(r, f, { semCid: true, semEmb: true, todosMeses: true }));
-    const col = colunasMalha(f, rows);
+    const col = colunasMalha(f, rows, 'diames');
     const filtro = f.mes ? rows.filter(r => r.mes === f.mes) : rows;
     const tot = soma(filtro, null, col.sub).get('_') || { m: {}, t: z() };
-    $('tMalha').textContent = `🗓️ Desempenho ${{ dia: 'diário', semana: 'semanal', mes: 'mensal' }[col.g]} · ${f.mes ? MESES[f.mes - 1] : 'ano todo'} · ${f.emb || f.base || f.uf || 'Regional'}`;
-    let h = '<thead><tr><th>Indicador</th>' + col.lab.map(l => `<th>${l}</th>`).join('') + `<th class="tot">${col.tot}</th></tr></thead><tbody>`;
+    if (col.tc) totaisMes(tot);
+    $('tMalha').textContent = `🗓️ Desempenho ${{ diames: 'diário', dia: 'diário', semana: 'semanal', mes: 'mensal' }[col.g]} · ${f.mes ? MESES[f.mes - 1] : 'ano todo'} · ${f.emb || f.base || f.uf || 'Regional'}`;
+    const tc = i => col.tc && col.tc[i] ? 'tot ' : '';
+    let h = '<thead><tr><th>Indicador</th>' + col.lab.map((l, i) => `<th class="${tc(i)}">${l}</th>`).join('') + `<th class="tot">${col.tot}</th></tr></thead><tbody>`;
     const linhasCsv = [];
     ind.forEach(([nome, fn, tipo]) => {
       const vs = col.keys.map(k => tot.m[k] ? fn(tot.m[k]) : null), t = fn(tot.t);
       linhasCsv.push({ k: nome, vs, t });
       const fmt = x => x == null ? '—' : (tipo === 'pct' ? pc(x) : nf(x));
       const c = x => tipo === 'pct' ? cls(x) : (tipo === 'r' && x ? 't3' : '');
-      h += `<tr><td><b>${nome}</b></td>` + vs.map(x => `<td class="${c(x)}">${fmt(x)}</td>`).join('') + `<td class="tot ${c(t)}">${fmt(t)}</td></tr>`;
+      h += `<tr><td><b>${nome}</b></td>` + vs.map((x, i) => `<td class="${tc(i)}${c(x)}">${fmt(x)}</td>`).join('') + `<td class="tot ${c(t)}">${fmt(t)}</td></tr>`;
     });
     $('malha').innerHTML = h + '</tbody>';
     RANK.malha = { cols: [{ t: 'Indicador', v: l => l.k }].concat(col.lab.map((lb, i) => ({ t: lb.replace('<br>', ' '), v: l => l.vs[i] }))).concat([{ t: col.tot, v: l => l.t }]), linhas: linhasCsv };
   }
   function basesDia(f) {
     const rows = T.D.filter(r => passa(r, f, { semCid: true, semEmb: true, semBase: true, todosMeses: true }));
-    const col = colunasMalha(f, rows);
+    const col = colunasMalha(f, rows, 'mes');
     const filtro = f.mes ? rows.filter(r => r.mes === f.mes) : rows;
     const M = soma(filtro, r => r.base, col.sub);
+    if (col.tc) M.forEach(totaisMes);
+    const tc = i => col.tc && col.tc[i] ? 'tot ' : '';
     const L = [...M.values()].filter(o => o.t.p).sort((a, b) => (b.t.p - b.t.ok) - (a.t.p - a.t.ok));
-    $('mBD').textContent = `SLA Anjun % por ${{ dia: 'dia do prazo', semana: 'semana do prazo', mes: 'mês' }[col.g]} · ordenado pelas bases com mais falhas · clique na base para filtrar`;
-    let h = '<thead><tr><th>Base</th><th>UF</th>' + col.lab.map(l => `<th>${l}</th>`).join('') + `<th class="tot">${col.tot}</th><th>Falhas</th></tr></thead><tbody>`;
+    $('mBD').textContent = `SLA Anjun % por ${{ diames: 'dia do prazo (com total do mês)', dia: 'dia do prazo', semana: 'semana do prazo', mes: 'mês' }[col.g]} · ordenado pelas bases com mais falhas · clique na base para filtrar`;
+    let h = '<thead><tr><th>Base</th><th>UF</th>' + col.lab.map((l, i) => `<th class="${tc(i)}">${l}</th>`).join('') + `<th class="tot">${col.tot}</th><th>Falhas</th></tr></thead><tbody>`;
     L.slice(0, 300).forEach(o => {
       h += `<tr data-k="${esc(o.k)}" class="${o.k === f.base ? 'sel' : ''}" style="cursor:pointer"><td><b>${esc(o.k)}</b></td><td>${esc(o.uf)}</td>` +
-        col.keys.map(k => { const x = sa(o.m[k]); return `<td class="${cls(x)}" title="${o.m[k] ? nf(o.m[k].p) + ' pacotes' : ''}">${pc(x)}</td>`; }).join('') +
+        col.keys.map((k, i) => { const x = sa(o.m[k]); return `<td class="${tc(i)}${cls(x)}" title="${o.m[k] ? nf(o.m[k].p) + ' pacotes' : ''}">${pc(x)}</td>`; }).join('') +
         `<td class="tot ${cls(sa(o.t))}">${pc(sa(o.t))}</td><td class="t3">${nf(o.t.p - o.t.ok)}</td></tr>`;
     });
     $('basesDia').innerHTML = h + '</tbody>';
