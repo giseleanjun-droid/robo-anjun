@@ -35,8 +35,13 @@ COLS_HUB = ["ano", "mes", "uf", "hub", "pacotes", "no_prazo", "chegou_vencido", 
 COLS_CID = ["ano", "mes", "uf", "base", "cidade", "pacotes", "no_prazo", "pacotes_base", "no_prazo_base",
             "chegou_vencido", "entregues", "recebidos", "nao_entregue", "fonte", "atualizado"]
 COLS_OCO = ["ano", "mes", "uf", "base", "motivo", "pacotes", "fonte", "atualizado"]
+COLS_PER = ["ano", "mes", "uf", "base", "tipo", "motorista", "qtd", "valor", "fonte", "atualizado"]
+COLS_PDET = ["ano", "mes", "uf", "base", "data", "waybill", "tipo", "motorista", "valor", "ultimo_rastreio", "fonte", "atualizado"]
+PASTA_PERDAS = "1U74-x2g1O_nn_4zKgq4Hd7tT6d5ELhWb"   # "3. Controle de Perdas": planilhas "10. Perdas_Outubro"...
+MESES_PDET = 3   # meses guardados pacote a pacote na aba PERDAS_DET
 ABAS = {"MENSAL": COLS, "DIARIO": COLS_DIA, "CIDADES": COLS_CID, "OCORRENCIAS": COLS_OCO,
-        "DIARIO_EMB": COLS_DEMB, "MOTORISTAS": COLS_MOT, "HUBS": COLS_HUB}   # abas do "_EVOLUCAO_MENSAL_DADOS" (MENSAL 1a)
+        "DIARIO_EMB": COLS_DEMB, "MOTORISTAS": COLS_MOT, "HUBS": COLS_HUB,
+        "PERDAS": COLS_PER, "PERDAS_DET": COLS_PDET}   # abas do "_EVOLUCAO_MENSAL_DADOS" (MENSAL 1a)
 NUM = ["pacotes","no_prazo", "pacotes_base", "no_prazo_base", "entregues", "recebidos", "chegou_vencido"]
 
 # Mesmas regras do Embarcadores.gs (EMB_CONFIG.REGRAS): 1a coluna que casar vence.
@@ -465,6 +470,13 @@ def publicar(pasta_sla, enviar, cache, novos, log=print):
             t["ano"], t["mes"] = t["ano"].astype(int), t["mes"].astype(int)
         saida[aba] = t
     ano = saida["MENSAL"]["ano"].max()
+    for aba in ("PERDAS", "PERDAS_DET"):   # lidas do cache como texto
+        for c in ("qtd", "valor"):
+            if c in saida[aba].columns:
+                saida[aba][c] = pd.to_numeric(saida[aba][c], errors="coerce").fillna(0)
+    d = saida["PERDAS_DET"]
+    if len(d):
+        saida["PERDAS_DET"] = d[d["mes"] > d[d["ano"] == ano]["mes"].max() - MESES_PDET]
     saida = {aba: t[t["ano"] == ano].sort_values([c for c in ("mes", "uf", "base", "dia") if c in t.columns]) if len(t) else t
              for aba, t in saida.items()}
     t1 = tmpdir / "evolucao_dados.xlsx"
@@ -479,6 +491,54 @@ def publicar(pasta_sla, enviar, cache, novos, log=print):
     t2.unlink(missing_ok=True)
     log(f"   [EVOLUCAO] " + " · ".join(f"{a} {len(t)}" for a, t in saida.items())
         + f" linhas (meses: {sorted(int(m) for m in saida['MENSAL']['mes'].unique())})")
+
+
+def _reais(s):
+    """O CSV do Google vem no formato da planilha: 39,84 ou 1.234,56 (ou 39.84)."""
+    s = s.astype("string").fillna("").str.replace(r"[^\d,.\-]", "", regex=True)
+    br = s.str.contains(",")
+    s = s.where(~br, s.str.replace(".", "", regex=False).str.replace(",", ".", regex=False))
+    return pd.to_numeric(s, errors="coerce").fillna(0)
+
+
+def perdas_mes(df, ano, mes, fonte):
+    """Planilha "N. Perdas_Mes" -> lista de {PERDAS, PERDAS_DET}, uma por estado."""
+    txt = lambda c: _col(df, c).astype("string").fillna("").str.strip()
+    t = pd.DataFrame({
+        "base": txt("pontoresponsavel"), "tipo": txt("tipodeocorrencia"),
+        "motorista": txt("distribuidor").replace("", "Sem motorista"),
+        "valor": _reais(_col(df, "deducaopenal")),
+        "data": txt("datahoradadeterminacaodaresponsabilidade").str[:10], "waybill": txt("numerodowaybill"),
+        "ultimo_rastreio": txt("ultimorastreio").str[:60]})
+    t = t[t["base"] != ""]
+    agora = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+    def fechar(x, uf, cols):
+        return x.assign(ano=ano, mes=mes, uf=uf, fonte=fonte, atualizado=agora)[cols]
+    saida = []
+    for uf, u in t.groupby(t["base"].str[:2]):
+        p = u.groupby(["base", "tipo", "motorista"], as_index=False).agg(qtd=("valor", "size"), valor=("valor", "sum"))
+        saida.append({"PERDAS": fechar(p, uf, COLS_PER), "PERDAS_DET": fechar(u, uf, COLS_PDET)})
+    return saida
+
+
+def perdas_novas(svc, sessao, cache, log=print):
+    """Refaz os meses cuja planilha de perdas mudou. O ano vem da data da determinacao."""
+    t = cache["PERDAS"]
+    feitos = {int(m): str(f) for m, f in t[["mes", "fonte"]].itertuples(index=False)} if len(t) else {}
+    novos = []
+    for f in _filhos(svc, PASTA_PERDAS, f"and mimeType = '{PLANILHA_MIME}'"):
+        m = re.match(r"\s*(\d+)\s*\.\s*Perdas_", f["name"])
+        if not m:
+            continue
+        mes, fonte = int(m.group(1)), f"perdas:{f['id']}:{f['modifiedTime']}"
+        if feitos.get(mes) == fonte:
+            continue
+        log(f"   [EVOLUCAO] perdas de {MESES[mes - 1]}")
+        df = ler_planilha(sessao, f["id"])
+        anos = pd.to_datetime(_col(df, "datahoradadeterminacaodaresponsabilidade"), errors="coerce").dt.year.dropna()
+        if len(anos):
+            novos.extend(perdas_mes(df, int(anos.mode()[0]), mes, fonte))
+    return novos
 
 
 def atualizar(svc, sessao, pasta_sla, enviar, atuais=None, log=print):
@@ -515,6 +575,10 @@ def atualizar(svc, sessao, pasta_sla, enviar, atuais=None, log=print):
             u = re.fullmatch(r"BD_([A-Z]{2})", f["name"].strip())
             if u:
                 novos.append(resumos(ler_planilha(sessao, f["id"]), hoje.year, hoje.month, u.group(1), "atual"))
+    try:
+        novos.extend(perdas_novas(svc, sessao, cache, log))
+    except Exception as e:
+        log(f"   [EVOLUCAO] [AVISO] perdas: nao consegui ler ({e})")
     if not novos:
         log("   [EVOLUCAO] nada novo")
         return

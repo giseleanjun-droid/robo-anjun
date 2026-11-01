@@ -9,6 +9,8 @@
 //   DIARIO_EMB  mês × estado × dia × embarcador
 //   MOTORISTAS  mês × estado × base × entregador
 //   HUBS        mês × estado × HUB de trânsito
+//   PERDAS      mês × estado × base × tipo × motorista (planilhas "N. Perdas_Mês")
+//   PERDAS_DET  pacote a pacote dos últimos meses (a página pede só a base e o mês escolhidos)
 // A página pede uma aba por vez (em paralelo), cada uma com seu cache.
 // Os meses fechados vêm dos BD_<UF> das pastas "1. Janeiro"...: trocou lá, o robô refaz o mês.
 // ======================================================
@@ -20,14 +22,28 @@ const EVO_ABAS = {
   OCORRENCIAS: ["mes", "uf", "base", "motivo", "pacotes"],
   DIARIO_EMB: ["mes", "uf", "dia", "embarcador", "pacotes", "no_prazo", "chegou_vencido"],
   MOTORISTAS: ["mes", "uf", "base", "entregador", "pacotes", "no_prazo", "entregues", "chegou_vencido", "nao_entregue"],
-  HUBS: ["mes", "uf", "hub", "pacotes", "no_prazo", "chegou_vencido"]
+  HUBS: ["mes", "uf", "hub", "pacotes", "no_prazo", "chegou_vencido"],
+  PERDAS: ["mes", "uf", "base", "tipo", "motorista", "qtd", "valor"]
 };
-const EVO_TEXTO = ["uf", "base", "embarcador", "cidade", "motivo", "entregador", "hub"];   // vão como índice de um dicionário (JSON menor)
+const EVO_TEXTO = ["uf", "base", "embarcador", "cidade", "motivo", "entregador", "hub", "tipo", "motorista"];   // vão como índice de um dicionário (JSON menor)
+
+// Siglas novas dos HUBs (comunicado da Expansão de Rede): a antiga e a nova viram um histórico só
+const EVO_SIGLA_HUB = {
+  "AL-Z-H001": "AL-57", "AM-W-H001": "AM-60", "BA-W-H001": "BA-44", "BA-W-H002": "BA-45", "CE-W-H001": "CE-61", "CE-W-H003": "CE-63",
+  "DF-W-H001": "DF-71", "ES-W-H001": "ES-29", "GO-W-H001": "GO-74", "MA-W-H001": "MA-65",
+  "MG-W-H001": "MG-32", "MG-Z-H002": "MG-35", "MG-Z-H003": "MG-38", "MG-Z-H004": "MG-39", "MG-Z-H005": "MG-36", "MG-Z-H006": "MG-37",
+  "MS-W-H001": "MS-79", "MT-W-H001": "MT-78", "PA-W-H001": "PA-67", "PA-W-H002": "PA-69", "PA-Z-H001": "PA-68",
+  "PB-Z-H001": "PB-58", "PE-W-H001": "PE-54", "PI-W-H001": "PI-64", "PI-Z-H001": "PI-66",
+  "PR-W-H001": "PR-83", "PR-W-H002": "PR-87", "PR-Z-H008": "PR-85", "RJ-W-H001": "RJ-25", "RJ-Z-H001": "RJ-28", "RN-W-H001": "RN-59",
+  "RS-W-H001": "RS-90", "RS-W-H003": "RS-99", "RS-W-H004": "RS-97", "SC-W-H001": "SC-88", "SC-Z-H001": "SC-89", "SE-Z-H001": "SE-49",
+  "SP-RR-001": "SP-12", "SP-RR-002": "SP-13", "SP-R-TFK001": "SP-10", "SP-Z-H002": "SP-14", "SP-Z-H004": "SP-17", "SP-Z-H005": "SP-15", "SP-Z-H006": "SP-11",
+  "TO-W-H002": "TO-77"
+};
 
 function dashGetEvolucao(aba) {
   aba = EVO_ABAS[aba] ? aba : "MENSAL";
   try {
-    const chave = "EVO3_" + aba;
+    const chave = "EVO4_" + aba;
     const c = dashLerCachePartes_(chave);
     if (c) return c;
     const it = DriveApp.getFolderById(ID_PASTA_DASHBOARD).getFilesByName(EVO_NOME_DADOS);
@@ -49,7 +65,8 @@ function dashGetEvolucao(aba) {
       out.rows = v.filter(r => r[idx.mes] !== "" && r[idx.uf] !== "").map(r => cols.map(c => {
         const x = r[idx[c]];
         if (EVO_TEXTO.indexOf(c) < 0) return Number(x) || 0;
-        const s = String(x == null || x === "" ? "N/D" : x);
+        let s = String(x == null || x === "" ? "N/D" : x);
+        if ((c === "base" || c === "hub") && EVO_SIGLA_HUB[s]) s = EVO_SIGLA_HUB[s];
         const d = dic[c] || (dic[c] = { l: [], m: {} });
         if (!Object.prototype.hasOwnProperty.call(d.m, s)) { d.m[s] = d.l.length; d.l.push(s); }
         return d.m[s];
@@ -62,6 +79,31 @@ function dashGetEvolucao(aba) {
     return txt;
   } catch (e) {
     return JSON.stringify({ error: "Falha ao ler a evolução (" + aba + "): " + e.message });
+  }
+}
+
+// Pacotes com perda de uma base no mês (Fechamento.html)
+function dashGetPerdasDet(base, mes) {
+  try {
+    const chave = "EVO4_DET_" + base + "_" + mes;
+    const c = dashLerCachePartes_(chave);
+    if (c) return c;
+    const it = DriveApp.getFolderById(ID_PASTA_DASHBOARD).getFilesByName(EVO_NOME_DADOS);
+    if (!it.hasNext()) return JSON.stringify({ error: "Planilha '" + EVO_NOME_DADOS + "' não encontrada na pasta dos BDs." });
+    const sh = SpreadsheetApp.open(it.next()).getSheetByName("PERDAS_DET");
+    const rows = [];
+    if (sh && sh.getLastRow() >= 2) {
+      const v = sh.getDataRange().getValues(), h = v.shift().map(String), ix = {};
+      h.forEach((n, i) => ix[n] = i);
+      const data = x => x instanceof Date ? Utilities.formatDate(x, Session.getScriptTimeZone(), "yyyy-MM-dd") : String(x);
+      v.forEach(r => { if ((EVO_SIGLA_HUB[r[ix.base]] || r[ix.base]) === base && Number(r[ix.mes]) === Number(mes))
+        rows.push({ data: data(r[ix.data]), waybill: String(r[ix.waybill]), tipo: String(r[ix.tipo]), motorista: String(r[ix.motorista]), valor: Number(r[ix.valor]) || 0, ultimo_rastreio: String(r[ix.ultimo_rastreio]) }); });
+    }
+    const txt = JSON.stringify({ rows: rows });
+    dashGravarCachePartes_(chave, txt, 1800);
+    return txt;
+  } catch (e) {
+    return JSON.stringify({ error: "Falha ao ler os pacotes com perda: " + e.message });
   }
 }
 
