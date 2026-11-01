@@ -291,7 +291,7 @@
       !b.p ? `Sem pacotes com prazo neste mês. Perdas de ${rs(pv)} em ${nf(pq)} pacotes.` :
       `SLA Anjun <b>${pc(sa(b))}</b> e SLA Base <b>${pc(sb(b))}</b> em ${nf(b.p)} pacotes com prazo; a meta é 98%` +
       (falta(b) ? `, e faltaram <b>${nf(falta(b))} pacotes</b> para atingir.` : ' e foi atingida.') +
-      (pos ? ` ${pos}ª posição entre ${noUF.length} bases de ${uf} (estado: ${pc(sa(estado))}).` : '') +
+      (pos && noUF.length > 1 ? ` ${pos}ª posição entre ${noUF.length} bases de ${uf} (estado: ${pc(sa(estado))}).` : '') +
       ` Perdas no mês: <b>${rs(pv)}</b> em ${nf(pq)} pacotes.`;
 
     const corSla = x => x == null ? AZUL : (x >= META ? VERDE : (x >= .85 ? '#F59E0B' : '#EF4444'));
