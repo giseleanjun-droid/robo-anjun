@@ -9,7 +9,9 @@
 //   DIARIO_EMB  mês × estado × dia × embarcador
 //   MOTORISTAS  mês × estado × base × entregador
 //   HUBS        mês × estado × HUB de trânsito
+//   CAUSAS      mês × estado × base × causa da falha (mesma numeração do dashCausa_)
 //   PERDAS      mês × estado × base × tipo × motorista (planilhas "N. Perdas_Mês")
+//   PERDAS_ONDE mês × estado × base × último ponto e rastreio das perdas sem motorista
 //   PERDAS_DET  pacote a pacote dos últimos meses (a página pede só a base e o mês escolhidos)
 // A página pede uma aba por vez (em paralelo), cada uma com seu cache.
 // Os meses fechados vêm dos BD_<UF> das pastas "1. Janeiro"...: trocou lá, o robô refaz o mês.
@@ -23,9 +25,11 @@ const EVO_ABAS = {
   DIARIO_EMB: ["mes", "uf", "dia", "embarcador", "pacotes", "no_prazo", "chegou_vencido"],
   MOTORISTAS: ["mes", "uf", "base", "entregador", "pacotes", "no_prazo", "entregues", "chegou_vencido", "nao_entregue"],
   HUBS: ["mes", "uf", "hub", "pacotes", "no_prazo", "chegou_vencido"],
-  PERDAS: ["mes", "uf", "base", "tipo", "motorista", "qtd", "valor"]
+  CAUSAS: ["mes", "uf", "base", "causa", "pacotes"],
+  PERDAS: ["mes", "uf", "base", "tipo", "motorista", "qtd", "valor"],
+  PERDAS_ONDE: ["mes", "uf", "base", "ponto", "rastreio", "qtd", "valor"]
 };
-const EVO_TEXTO = ["uf", "base", "embarcador", "cidade", "motivo", "entregador", "hub", "tipo", "motorista"];   // vão como índice de um dicionário (JSON menor)
+const EVO_TEXTO = ["uf", "base", "embarcador", "cidade", "motivo", "entregador", "hub", "tipo", "motorista", "ponto", "rastreio"];   // vão como índice de um dicionário (JSON menor)
 
 // Siglas novas dos HUBs (comunicado da Expansão de Rede): a antiga e a nova viram um histórico só
 const EVO_SIGLA_HUB = {
@@ -43,7 +47,7 @@ const EVO_SIGLA_HUB = {
 function dashGetEvolucao(aba) {
   aba = EVO_ABAS[aba] ? aba : "MENSAL";
   try {
-    const chave = "EVO4_" + aba;
+    const chave = "EVO5_" + aba;
     const c = dashLerCachePartes_(chave);
     if (c) return c;
     const it = DriveApp.getFolderById(ID_PASTA_DASHBOARD).getFilesByName(EVO_NOME_DADOS);
@@ -66,7 +70,7 @@ function dashGetEvolucao(aba) {
         const x = r[idx[c]];
         if (EVO_TEXTO.indexOf(c) < 0) return Number(x) || 0;
         let s = String(x == null || x === "" ? "N/D" : x);
-        if ((c === "base" || c === "hub") && EVO_SIGLA_HUB[s]) s = EVO_SIGLA_HUB[s];
+        if ((c === "base" || c === "hub" || c === "ponto") && EVO_SIGLA_HUB[s]) s = EVO_SIGLA_HUB[s];
         const d = dic[c] || (dic[c] = { l: [], m: {} });
         if (!Object.prototype.hasOwnProperty.call(d.m, s)) { d.m[s] = d.l.length; d.l.push(s); }
         return d.m[s];
@@ -85,7 +89,7 @@ function dashGetEvolucao(aba) {
 // Pacotes com perda de uma base no mês (Fechamento.html)
 function dashGetPerdasDet(base, mes) {
   try {
-    const chave = "EVO4_DET_" + base + "_" + mes;
+    const chave = "EVO5_DET_" + base + "_" + mes;
     const c = dashLerCachePartes_(chave);
     if (c) return c;
     const it = DriveApp.getFolderById(ID_PASTA_DASHBOARD).getFilesByName(EVO_NOME_DADOS);

@@ -14,12 +14,21 @@
     .brand small { font-size:12px; font-weight:500; color:var(--muted); margin-left:6px; }
     .chip { background:#fff; border:1px solid var(--line); border-radius:999px; padding:6px 14px; font-size:11px; color:var(--muted); }
     .btn { border:1px solid #D1D5DB; background:#fff; border-radius:4px; padding:8px 12px; font-weight:700; font-size:12px; cursor:pointer; color:var(--primary); text-decoration:none; }
-    .btn-mini { border:1px solid #D1D5DB; background:#fff; border-radius:4px; padding:4px 9px; font-weight:700; font-size:11px; cursor:pointer; color:var(--primary); }
+    .btn-mini { border:1px solid #111a29; background:#fff; border-radius:4px; padding:4px 9px; font-weight:700; font-size:11px; cursor:pointer; color:var(--primary); }
     .controls { background:#fff; padding:15px; border-radius:8px; box-shadow:0 1px 3px rgba(0,0,0,.1); display:flex; gap:12px; align-items:flex-end; margin-bottom:12px; flex-wrap:wrap; position:sticky; top:0; z-index:20; }
     .cg { display:flex; flex-direction:column; flex:1; min-width:120px; }
     label { font-size:11px; font-weight:700; color:var(--muted); text-transform:uppercase; margin-bottom:4px; }
     select { padding:8px; border:1px solid #D1D5DB; border-radius:4px; font-family:inherit; font-size:12px; background:#fff; color:#1F2937; color-scheme:light; }
     option { color:#1F2937; background:#fff; }
+    .lista-btn { width:100%; padding:8px 26px 8px 8px; border:1px solid #D1D5DB; border-radius:4px; font:inherit; font-size:12px; background:#fff; color:#1F2937; text-align:left; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; position:relative; }
+    .lista-btn::after { content:'▾'; position:absolute; right:9px; top:50%; transform:translateY(-50%); color:#6B7280; }
+    .lista-pop { position:fixed; z-index:200; background:#fff; border:1px solid #D1D5DB; border-radius:6px; box-shadow:0 8px 24px rgba(0,0,0,.18); display:flex; flex-direction:column; overflow:hidden; }
+    .lista-pop input { margin:6px; padding:7px 8px; border:1px solid #D1D5DB; border-radius:4px; font:inherit; font-size:12px; color:#1F2937; background:#fff; }
+    .lista-itens { overflow:auto; }
+    .lista-it { padding:7px 10px; font-size:12px; color:#1F2937; background:#fff; cursor:pointer; white-space:nowrap; }
+    .lista-it:hover, .lista-it.ativo { background:#EFF6FF; }
+    .lista-it.sel { font-weight:700; }
+    .lista-uf { padding:6px 10px 3px; font-size:10px; font-weight:700; color:#6B7280; background:#F9FAFB; position:sticky; top:0; }
     .nav { display:flex; gap:4px; margin:0 0 14px; flex-wrap:wrap; border-bottom:1px solid var(--line); }
     .nav button { border:0; background:transparent; padding:10px 16px; font-weight:700; font-size:13px; cursor:pointer; color:var(--muted); border-bottom:3px solid transparent; }
     .nav button.on { color:var(--primary); border-bottom-color:var(--accent); background:#fff; border-radius:6px 6px 0 0; }
@@ -181,6 +190,61 @@
   let T = {}, MESES_ON = [], DEST = ['SHEIN', 'TIKTOK'], ABA = 'uf', SEC = 'geral';
   const ORD = {}, RANK = {}, CH = {};
 
+  // Lista própria no lugar do <select>: em alguns navegadores a lista nativa abre em branco
+  let POP = null;
+  function fecharLista() { if (POP) { POP.remove(); POP = null; } }
+  function criarListas() {
+    document.querySelectorAll('select').forEach(sel => {
+      if (sel._btn) return;
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'lista-btn';
+      sel.style.display = 'none'; sel.after(b); sel._btn = b;
+      b.onclick = e => { e.stopPropagation(); const era = POP && POP._sel === sel; fecharLista(); if (!era) abrirLista(sel); };
+    });
+    syncListas();
+  }
+  function syncListas() {
+    document.querySelectorAll('select').forEach(s => { if (s._btn) { const o = s.options[s.selectedIndex]; s._btn.textContent = o ? o.text : '—'; s._btn.title = s._btn.textContent; } });
+  }
+  function abrirLista(sel) {
+    const r = sel._btn.getBoundingClientRect(), opcoes = [...sel.options];
+    const pop = document.createElement('div'); pop.className = 'lista-pop'; pop._sel = sel;
+    const baixo = innerHeight - r.bottom - 12, alto = Math.min(380, Math.max(baixo, r.top - 12));
+    const larg = Math.max(r.width, 220);
+    pop.style.left = Math.min(r.left, innerWidth - larg - 8) + 'px';
+    pop.style.width = larg + 'px'; pop.style.maxHeight = alto + 'px';
+    if (baixo >= 200 || baixo >= r.top) pop.style.top = (r.bottom + 2) + 'px'; else pop.style.bottom = (innerHeight - r.top + 2) + 'px';
+    const norm = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    let inp = null;
+    if (opcoes.length > 8) { inp = document.createElement('input'); inp.placeholder = 'Buscar (opcional): role a lista ou digite'; pop.appendChild(inp); }
+    const ul = document.createElement('div'); ul.className = 'lista-itens'; pop.appendChild(ul);
+    let vis = [], at = 0;
+    const escolher = o => { fecharLista(); if (sel.value !== o.value) { sel.value = o.value; syncListas(); sel.dispatchEvent(new Event('change')); } };
+    const pinta = () => { const its = [...ul.querySelectorAll('.lista-it')]; its.forEach((c, i) => c.classList.toggle('ativo', i === at)); const c = its[at]; if (c) c.scrollIntoView({ block: 'nearest' }); };
+    const monta = () => {
+      const q = inp ? norm(inp.value.trim()) : '';
+      vis = opcoes.filter(o => !q || norm(o.text).includes(q));
+      ul.innerHTML = '';
+      // com todos os estados na lista de bases, separa por estado
+      const porUF = sel.id === 'fBase' && !$('fUF').value; let ufAtual = null;
+      vis.forEach(o => { if (porUF && o.value && o.value.slice(0, 2) !== ufAtual) { ufAtual = o.value.slice(0, 2); const g = document.createElement('div'); g.className = 'lista-uf'; g.textContent = ufAtual; ul.appendChild(g); }
+        const d = document.createElement('div'); d.className = 'lista-it' + (o.value === sel.value ? ' sel' : ''); d.textContent = o.text; d.onclick = () => escolher(o); ul.appendChild(d); });
+      if (!vis.length) ul.innerHTML = '<div class="lista-it" style="color:#6B7280;cursor:default">Nada encontrado</div>';
+      at = q ? 0 : Math.max(0, vis.findIndex(o => o.value === sel.value)); pinta();
+    };
+    pop.onclick = e => e.stopPropagation();
+    pop.onkeydown = e => {
+      if (e.key === 'Escape') fecharLista();
+      else if (e.key === 'ArrowDown') { at = Math.min(at + 1, vis.length - 1); pinta(); e.preventDefault(); }
+      else if (e.key === 'ArrowUp') { at = Math.max(at - 1, 0); pinta(); e.preventDefault(); }
+      else if (e.key === 'Enter' && vis[at]) escolher(vis[at]);
+    };
+    if (inp) inp.oninput = monta;
+    document.body.appendChild(pop); POP = pop; monta();
+    if (inp) inp.focus(); else { pop.tabIndex = -1; pop.focus(); }
+  }
+  document.addEventListener('click', fecharLista);
+  window.addEventListener('scroll', e => { if (POP && !POP.contains(e.target)) fecharLista(); }, true);
+
   function gs(fn, arg) { return new Promise((ok, f) => google.script.run.withSuccessHandler(ok).withFailureHandler(f)[fn](arg)); }
 
   // aba {cols, rows, dic} -> lista de objetos
@@ -215,7 +279,7 @@
     $('fUF').onchange = () => { montarBases(); render(); };
     $('fBase').onchange = () => { montarCidades(); render(); };
     ['fCid', 'fEmb', 'fMes'].forEach(id => $(id).onchange = render);
-    $('fInd').onchange = () => matriz();
+    $('fInd').onchange = () => { syncListas(); matriz(); };
     $('fGran').onchange = render;
     $('tabs').onclick = ev => { const b = ev.target.closest('[data-t]'); if (!b) return; ABA = b.dataset.t; ORD.tbl = null;
       document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === b)); matriz(); };
@@ -223,6 +287,7 @@
       document.querySelectorAll('#nav button').forEach(x => x.classList.toggle('on', x === b));
       document.querySelectorAll('.sec').forEach(x => x.classList.toggle('on', x.id === 's-' + SEC)); render(); };
     $('loader').style.display = 'none';
+    criarListas();
     render();
   };
   function falha(m) { $('loader').style.display = 'none'; $('erro').innerHTML = `<div class="erro">⚠️ ${esc(m)}</div>`; }
@@ -269,6 +334,7 @@
   const rotP = f => f.mes ? MESES[f.mes - 1] : 'ano';
 
   function render() {
+    syncListas();
     const f = F(), av = [];
     if (SEC === 'geral') {
       if (f.emb && f.cid) av.push('Com embarcador escolhido, o filtro de cidade não vale para cartões e gráficos mensais.');
