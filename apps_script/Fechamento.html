@@ -74,10 +74,11 @@
       #malha th, #malha td { padding:3px 1px; font-size:6.5px; }
       .cb { height:210px; }
       .cb canvas { width:100% !important; height:100% !important; }
-      .grid2 { gap:10px; }
-      .kpis { gap:6px; margin-bottom:10px; }
+      .grid2 { gap:10px; grid-template-columns:1fr 1fr; }
+      .kpis { gap:6px; margin-bottom:10px; grid-template-columns:repeat(auto-fit,minmax(110px,1fr)); }
       .card { padding:7px 9px; }
-      .card .v { font-size:17px; }
+      .card .v { font-size:15px; }
+      .card .s { font-size:9px; }
       tr.alem { display:none; }
     }
   </style>
@@ -106,17 +107,17 @@
 
   <div class="grid2">
     <div class="panel"><div class="ph">📈 SLA Anjun no ano <span class="m">base × estado × meta 98%</span></div><div class="cb"><canvas id="chAno"></canvas></div></div>
-    <div class="panel"><div class="ph">📦 Volume no ano <span class="m">pacotes com prazo no mês</span></div><div class="cb"><canvas id="chVol"></canvas></div></div>
+    <div class="panel"><div class="ph">📦 Volume no ano <span class="m" id="mVol">pacotes com prazo no mês</span></div><div class="cb"><canvas id="chVol"></canvas></div></div>
   </div>
 
-  <div class="panel"><div class="ph">🗓️ SLA dia a dia <span class="m" id="mDia"></span></div><div class="cb"><canvas id="chDia"></canvas></div></div>
-  <div class="panel longo"><div class="ph">🗓️ Malha diária <button class="btn-mini" onclick="csv('malha')">⬇ CSV</button></div><div class="sc"><table id="malha"></table></div></div>
+  <div class="panel so-base"><div class="ph">🗓️ SLA dia a dia <span class="m" id="mDia"></span></div><div class="cb"><canvas id="chDia"></canvas></div></div>
+  <div class="panel longo so-base"><div class="ph">🗓️ Malha diária <button class="btn-mini" onclick="csv('malha')">⬇ CSV</button></div><div class="sc"><table id="malha"></table></div></div>
 
-  <div class="grid2">
+  <div class="grid2 so-base">
     <div class="panel"><div class="ph">🔎 De onde vieram as falhas <span class="m">pacotes fora do prazo</span></div><div class="sc"><table id="causas"></table></div></div>
     <div class="panel"><div class="ph">⚠️ Ocorrências <span class="m">motivos mais frequentes</span></div><div class="sc"><table id="oco"></table></div></div>
   </div>
-  <div class="grid2">
+  <div class="grid2 so-base">
     <div class="panel"><div class="ph">🏙️ Cidades <span class="m">ordenadas por falhas</span></div><div class="sc"><table id="cid"></table></div></div>
     <div class="panel"><div class="ph">🛍️ Embarcadores <span class="m">ordenados por falhas</span></div><div class="sc"><table id="emb"></table></div></div>
   </div>
@@ -152,7 +153,7 @@
 
   let T = {}, DEST = [];
   const CH = {}, CSV = {}, DET = {};
-  function gs(fn, a, b) { return new Promise((ok, f) => google.script.run.withSuccessHandler(ok).withFailureHandler(f)[fn](a, b)); }
+  function gs(fn, ...args) { return new Promise((ok, f) => google.script.run.withSuccessHandler(ok).withFailureHandler(f)[fn](...args)); }
 
   function abrir(t) {
     if (!t || !t.rows) return [];
@@ -251,6 +252,9 @@
     a.href = URL.createObjectURL(new Blob(['﻿' + txt], { type: 'text/csv' }));
     a.download = `fechamento_${$('fBase').value}_${id}.csv`; a.click();
   }
+  // PDF: redesenha os gráficos no tamanho da folha A4 deitada para não esticar
+  window.addEventListener('beforeprint', () => Object.values(CH).forEach(c => { const cheio = c.canvas.id === 'chDia'; c.resize(cheio ? 1030 : 510, 195); }));
+  window.addEventListener('afterprint', () => Object.values(CH).forEach(c => c.resize()));
   function graf(id, cfg) {
     if (CH[id]) CH[id].destroy();
     cfg.options = Object.assign({ responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false } }, cfg.options);
@@ -266,19 +270,25 @@
     const mes = +$('fMes').value, base = $('fBase').value, uf = $('fUF').value;
     if (!mes || !base) return;
     const dos = (t, m) => t.filter(r => r.base === base && r.mes === m);
-    const b = somar(dos(T.C, mes)), ant = somar(dos(T.C, mes - 1));
+    // HUB: o SLA é o dos pacotes que passaram em trânsito por ele (aba HUBS), não o da última milha
+    const ehHub = T.H.some(r => r.hub === base);
+    const fonteMes = m => ehHub ? T.H.filter(r => r.hub === base && r.mes === m) : dos(T.C, m);
+    const b = somar(fonteMes(mes)), ant = somar(fonteMes(mes - 1));
+    document.querySelectorAll('.so-base').forEach(e => e.style.display = ehHub ? 'none' : '');
     const per = dos(T.P, mes), perAnt = dos(T.P, mes - 1);
     const pv = per.reduce((s, r) => s + r.val, 0), pq = per.reduce((s, r) => s + r.qtd, 0), pvAnt = perAnt.reduce((s, r) => s + r.val, 0);
     const temAnt = ant.p > 0;
 
     // posição entre as bases do estado
-    const noUF = grupo(T.C.filter(r => r.mes === mes && r.uf === uf), r => r.base).filter(o => o.p >= 50).sort((x, y) => sa(y) - sa(x));
+    const hubs = new Set(T.H.map(r => r.hub));
+    const noUF = grupo(T.C.filter(r => r.mes === mes && r.uf === uf && !hubs.has(r.base)), r => r.base).filter(o => o.p >= 50).sort((x, y) => sa(y) - sa(x));
     const pos = noUF.findIndex(o => o.k === base) + 1;
     const estado = somar(T.C.filter(r => r.mes === mes && r.uf === uf));
 
     const fal = b.p - b.ok, cvF = Math.min(b.cv, fal), opF = fal - cvF;
     $('cTit').textContent = `${nomeBase(base)} · Fechamento de ${MESES[mes - 1]}/${ANO}`;
-    $('cRes').innerHTML = !b.p ? `Sem pacotes com prazo na última milha neste mês. Perdas de ${rs(pv)} em ${nf(pq)} pacotes.` :
+    $('cRes').innerHTML = ehHub ? `HUB: ${nf(b.p)} pacotes passaram em trânsito no mês, com SLA Anjun de <b>${pc(sa(b))}</b> na entrega final e ${nf(b.cv)} chegando vencidos na base. Perdas no mês: <b>${rs(pv)}</b> em ${nf(pq)} pacotes.` :
+      !b.p ? `Sem pacotes com prazo neste mês. Perdas de ${rs(pv)} em ${nf(pq)} pacotes.` :
       `SLA Anjun <b>${pc(sa(b))}</b> e SLA Base <b>${pc(sb(b))}</b> em ${nf(b.p)} pacotes com prazo; a meta é 98%` +
       (falta(b) ? `, e faltaram <b>${nf(falta(b))} pacotes</b> para atingir.` : ' e foi atingida.') +
       (pos ? ` ${pos}ª posição entre ${noUF.length} bases de ${uf} (estado: ${pc(sa(estado))}).` : '') +
@@ -286,7 +296,12 @@
 
     const corSla = x => x == null ? AZUL : (x >= META ? VERDE : (x >= .85 ? '#F59E0B' : '#EF4444'));
     const vsPP = (a, c) => a == null || c == null ? '' : `<span class="${a >= c ? 'up' : 'down'}">${pp(a - c)}</span> vs mês anterior`;
-    $('kpis').innerHTML =
+    $('kpis').innerHTML = ehHub ?
+      kpi('Pacotes em trânsito', nf(b.p), temAnt ? delta(b.p, ant.p, true, nf) : '') +
+      kpi('SLA Anjun desses pacotes', pc(sa(b)), temAnt ? vsPP(sa(b), sa(ant)) : '', corSla(sa(b))) +
+      kpi('Falhas na entrega final', nf(fal), 'Podem ter causa na base ou no HUB', '#EF4444') +
+      kpi('Chegou vencido na base', nf(b.cv), b.p ? `${pc(b.cv / b.p)} do volume` : '', '#F59E0B') +
+      kpi('Perdas', rs(pv), `${nf(pq)} pacotes · ` + (pvAnt ? delta(pv, pvAnt, false, rs) : 'sem perdas no mês anterior'), '#EF4444') :
       kpi('SLA Anjun', pc(sa(b)), temAnt ? vsPP(sa(b), sa(ant)) : '', corSla(sa(b))) +
       kpi('SLA Base', pc(sb(b)), temAnt ? vsPP(sb(b), sb(ant)) : '', corSla(sb(b))) +
       kpi('Pacotes com prazo', nf(b.p), temAnt ? delta(b.p, ant.p, true, nf) : '') +
@@ -295,18 +310,15 @@
       kpi('Recebidos / Entregues', `${nf(b.rec)} / ${nf(b.ent)}`, b.ne ? `${nf(b.ne)} não entregues` : '') +
       kpi('Perdas', rs(pv), `${nf(pq)} pacotes · ` + (pvAnt ? delta(pv, pvAnt, false, rs) : 'sem perdas no mês anterior'), '#EF4444');
 
-    // HUB: pacotes que passaram em trânsito por ele (aba HUBS)
-    const hub = somar(T.H.filter(r => r.hub === base && r.mes === mes));
-    if (hub.p) $('kpis').innerHTML += kpi('Em trânsito pelo HUB', nf(hub.p), `SLA Anjun desses pacotes: ${pc(sa(hub))} · chegou vencido: ${nf(hub.cv)}`);
-
     // ano
     const ms = [...new Set(T.C.filter(r => r.base === base).concat(T.P.filter(r => r.base === base)).map(r => r.mes))].filter(m => m <= mes).sort((x, y) => x - y);
-    const sBase = ms.map(m => sa(somar(dos(T.C, m)))), sUF = ms.map(m => sa(somar(T.C.filter(r => r.mes === m && r.uf === uf))));
+    $('mVol').textContent = ehHub ? 'pacotes em trânsito no mês' : 'pacotes com prazo no mês';
+    const sBase = ms.map(m => sa(somar(fonteMes(m)))), sUF = ms.map(m => sa(somar(T.C.filter(r => r.mes === m && r.uf === uf))));
     graf('chAno', { type: 'line', data: { labels: ms.map(m => MES3[m - 1]), datasets: [
       { label: base, data: sBase.map(num1), borderColor: AZUL, backgroundColor: AZUL, borderWidth: 2, pointRadius: 4, tension: .25 },
       { label: 'Estado ' + uf, data: sUF.map(num1), borderColor: CINZA, backgroundColor: CINZA, borderWidth: 2, pointRadius: 0, tension: .25 }, dsMeta(ms.length)] },
       options: { plugins: { legend: { position: 'top', labels: { boxWidth: 14, font: { size: 11 } } }, tooltip: tipPct }, scales: { y: eixoPct, x: eixoX } } });
-    graf('chVol', { type: 'bar', data: { labels: ms.map(m => MES3[m - 1]), datasets: [{ label: 'Pacotes com prazo', data: ms.map(m => somar(dos(T.C, m)).p), backgroundColor: AZUL, borderRadius: 4, maxBarThickness: 34 }] },
+    graf('chVol', { type: 'bar', data: { labels: ms.map(m => MES3[m - 1]), datasets: [{ label: 'Pacotes', data: ms.map(m => somar(fonteMes(m)).p), backgroundColor: AZUL, borderRadius: 4, maxBarThickness: 34 }] },
       options: { plugins: { legend: { display: false } }, scales: { y: { grid: { color: '#F3F4F6' }, ticks: { font: { size: 10 } } }, x: eixoX } } });
 
     // dia a dia
@@ -320,7 +332,7 @@
     const comVol = dias.filter(d => porDia[d].p).map(d => ({ d, o: porDia[d], s: sa(porDia[d]) }));
     const abaixo = comVol.filter(x => x.s < META).length;
     $('mDia').textContent = `${abaixo} de ${comVol.length} dias abaixo da meta`;
-    malha(mes, dias, porDia, b);
+    malha(mes, dias, porDia, somar(D));
 
     // causas
     const L1 = [{ k: 'Chegou vencido na base', n: cvF }, { k: 'Falha da operação (chegou no prazo)', n: opF }];
@@ -336,7 +348,7 @@
     const Mo = new Map();
     dos(T.MO, mes).forEach(r => { const o = Mo.get(r.drv) || Object.assign(z(), { k: r.drv }); CAMPOS.forEach(c => o[c] += r[c]); Mo.set(r.drv, o); });
     per.forEach(r => { const o = Mo.get(r.mr) || Object.assign(z(), { k: r.mr }); o.qtd += r.qtd; o.val += r.val; Mo.set(r.mr, o); });
-    const LM = [...Mo.values()].sort((x, y) => (y.p - y.ok) - (x.p - x.ok) || y.val - x.val);
+    const LM = [...Mo.values()].sort((x, y) => ehHub ? y.val - x.val : (y.p - y.ok) - (x.p - x.ok) || y.val - x.val);
     tabela('mot', [{ t: 'Motorista', v: l => l.k, f: 'b' }, { t: 'Pacotes', v: l => l.p }, { t: 'SLA Anjun', v: l => sa(l), f: 'pct' }, { t: 'Falhas', v: l => l.p - l.ok, f: 'r' },
       { t: 'Não entregue', v: l => l.ne, f: 'r' }, { t: 'Perdas (pacotes)', v: l => l.qtd, f: 'r' }, { t: 'Perdas (R$)', v: l => l.val, f: 'rs' }], LM, { limite: 30 });
 
@@ -348,7 +360,7 @@
       options: { plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => rs(c.raw) } } }, scales: { y: { grid: { color: '#F3F4F6' }, ticks: { font: { size: 10 } } }, x: eixoX } } });
     pacotes(base, mes);
 
-    plano({ base, mes, uf, b, ant, temAnt, fal, cvF, opF, estado, pos, noUF, comVol, abaixo, O, oTot, C, E, LM, PT, pv, pq, pvAnt, ms, sBase });
+    plano({ ehHub, base, mes, uf, b, ant, temAnt, fal, cvF, opF, estado, pos, noUF, comVol, abaixo, O, oTot, C, E, LM, PT, pv, pq, pvAnt, ms, sBase });
   }
 
   const IND = [
@@ -406,7 +418,10 @@
     const I = [], add = (pri, tit, dado, acao) => I.push({ pri, tit, dado, acao });
     const { b, fal, cvF, opF, O, oTot, C, E, LM, PT, pv, pq, pvAnt } = x;
     const s = sa(b), sB = sb(b);
-    if (b.p) {
+    if (x.ehHub) {
+      if (x.temAnt && sa(x.ant) != null && s < sa(x.ant) - .02) add('m', 'SLA dos pacotes do HUB caiu', `De ${pc(sa(x.ant))} para ${pc(s)} (${pp(s - sa(x.ant))}).`, 'Verificar se houve atraso na expedição ou na transferência para as bases.');
+      if (b.p && b.cv / b.p >= .01) add('m', 'Pacotes chegando vencidos nas bases', `${nf(b.cv)} pacotes (${pc(b.cv / b.p)}) passaram pelo HUB e chegaram vencidos na base.`, 'Revisar o tempo de permanência no HUB e os horários de saída para as bases.');
+    } else if (b.p) {
       if (falta(b)) add(s < .85 ? 'a' : 'm', 'Atingir a meta de 98%', `SLA Anjun de ${pc(s)}: faltaram ${nf(falta(b))} pacotes no prazo em ${MESES[x.mes - 1]}.`, `Isso dá cerca de ${nf(Math.ceil(falta(b) / Math.max(x.comVol.length, 1)))} pacotes a mais no prazo por dia de operação.`);
       if (fal && opF / fal >= .5) add(sB != null && sB < .85 ? 'a' : 'm', 'Falhas da própria operação', `${nf(opF)} das ${nf(fal)} falhas (${pc(opF / fal)}) foram de pacotes que chegaram no prazo. SLA Base de ${pc(sB)}.`, 'Revisar a roteirização e a saída para rota: pacote que entrou no prazo precisa sair no mesmo ciclo.');
       if (fal && cvF / fal >= .3) add('m', 'Pacotes que já chegam vencidos', `${nf(cvF)} das ${nf(fal)} falhas (${pc(cvF / fal)}) já chegaram vencidos na base.`, 'Priorizar os vencidos no recebimento e levar os casos recorrentes para a regional tratar com o HUB e o transporte.');

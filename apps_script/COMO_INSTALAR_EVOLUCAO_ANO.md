@@ -4,6 +4,24 @@ Página dentro da MESMA dashboard (mesmo link, mesmo "Somente eu"). Ela lê a pl
 `_EVOLUCAO_MENSAL_DADOS` que o robô atualiza todo dia às 04h (abas MENSAL, DIARIO, CIDADES,
 OCORRENCIAS, DIARIO_EMB, MOTORISTAS e HUBS).
 
+## 📋 Fechamento do Mês (página nova, por base)
+1. Abra `EvolucaoAno.gs` → **Ctrl+A** → cole o conteúdo novo. Faça o mesmo com `Ano.html`.
+2. **+ → HTML** com o nome `Fechamento` → cole o conteúdo de `Fechamento.html`.
+3. No `Dashboard_Back.gs`, na função `doGet`, logo depois da linha `const url = ScriptApp.getService().getUrl();`, cole:
+```javascript
+  if (e && e.parameter && e.parameter.pag === "fechamento") {
+    const t = HtmlService.createTemplateFromFile("Fechamento");
+    t.urlBase = url;
+    return t.evaluate().setTitle("📋 Fechamento do Mês")
+      .addMetaTag("viewport", "width=device-width, initial-scale=1")
+      .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+  }
+```
+4. Salve → **Implantar → Gerenciar implantações → ✏️ → Nova versão → Implantar**.
+5. Abra pela **Evolução do Ano**, no botão **📋 Fechamento do Mês**. O botão **🖨️ Gerar PDF** salva a base escolhida (Salvar como PDF).
+
+Cada mês: `python fechamento.py baixar AAAA-MM` e `python fechamento.py publicar AAAA-MM` (pasta `robo`).
+
 ## Já instalou a primeira versão? Só troque os 2 arquivos
 1. No Apps Script do "1. Gestão SLA_GO", abra `EvolucaoAno.gs` → **Ctrl+A** → apague → cole o conteúdo novo de `EvolucaoAno.gs`.
 2. Abra `Ano.html` → **Ctrl+A** → apague → cole o conteúdo novo de `Ano.html`.
