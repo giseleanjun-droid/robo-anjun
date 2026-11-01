@@ -18,6 +18,7 @@ import io
 import re
 import datetime as dt
 
+import numpy as np
 import pandas as pd
 
 MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto",
@@ -35,13 +36,15 @@ COLS_HUB = ["ano", "mes", "uf", "hub", "pacotes", "no_prazo", "chegou_vencido", 
 COLS_CID = ["ano", "mes", "uf", "base", "cidade", "pacotes", "no_prazo", "pacotes_base", "no_prazo_base",
             "chegou_vencido", "entregues", "recebidos", "nao_entregue", "fonte", "atualizado"]
 COLS_OCO = ["ano", "mes", "uf", "base", "motivo", "pacotes", "fonte", "atualizado"]
+COLS_CAU = ["ano", "mes", "uf", "base", "causa", "pacotes", "fonte", "atualizado"]
 COLS_PER = ["ano", "mes", "uf", "base", "tipo", "motorista", "qtd", "valor", "fonte", "atualizado"]
 COLS_PDET = ["ano", "mes", "uf", "base", "data", "waybill", "tipo", "motorista", "valor", "ultimo_rastreio", "fonte", "atualizado"]
+COLS_POND = ["ano", "mes", "uf", "base", "ponto", "rastreio", "qtd", "valor", "fonte", "atualizado"]
 PASTA_PERDAS = "1U74-x2g1O_nn_4zKgq4Hd7tT6d5ELhWb"   # "3. Controle de Perdas": planilhas "10. Perdas_Outubro"...
 MESES_PDET = 3   # meses guardados pacote a pacote na aba PERDAS_DET
 ABAS = {"MENSAL": COLS, "DIARIO": COLS_DIA, "CIDADES": COLS_CID, "OCORRENCIAS": COLS_OCO,
         "DIARIO_EMB": COLS_DEMB, "MOTORISTAS": COLS_MOT, "HUBS": COLS_HUB,
-        "PERDAS": COLS_PER, "PERDAS_DET": COLS_PDET}   # abas do "_EVOLUCAO_MENSAL_DADOS" (MENSAL 1a)
+        "CAUSAS": COLS_CAU, "PERDAS": COLS_PER, "PERDAS_DET": COLS_PDET, "PERDAS_ONDE": COLS_POND}   # abas do "_EVOLUCAO_MENSAL_DADOS" (MENSAL 1a)
 NUM = ["pacotes","no_prazo", "pacotes_base", "no_prazo_base", "entregues", "recebidos", "chegou_vencido"]
 
 # Mesmas regras do Embarcadores.gs (EMB_CONFIG.REGRAS): 1a coluna que casar vence.
@@ -202,9 +205,31 @@ def resumos(df, ano, mes, uf, fonte):
 
     hub = _col(df, "hubdetransito").astype("string").str.strip().str.upper().fillna("N/D").replace("", "N/D")
     h = t[a].assign(hub=hub[a]).groupby("hub")[["pacotes", "no_prazo", "chegou_vencido"]].sum().reset_index()
+
+    # causa de cada falha, com a mesma regra da aba GEROT (dashCausa_ no Dashboard_Back.gs)
+    falhou = a & ~t["no_prazo"] & (prazo < pd.Timestamp.now())
+    saida = _data(_col(df, "tempodeentreganoponto"))
+    liberado = _data(_col(df, "tempodeliberacaodoveiculo"))
+    rota = _col(df, "conteudodaultimarota").astype("string").fillna("").str.upper()
+    mot = motivo.fillna("").str.upper()
+    dia1 = pd.Timedelta(hours=24)
+    causa = np.select([
+        entrada > prazo,
+        entrada.isna() & (liberado.notna() | rota.str.contains(r"SAIU DO CENTRO DE TRANSBORDO|VE[IÍ]CULO FOI (?:DES)?BLOQUEADO|A CAMINHO", regex=True)),
+        entrada.isna(),
+        mot.str.contains("PERTENCE", regex=False) | rota.str.contains("PERTENCE", regex=False),
+        mot.str.contains("PERDA", regex=False) | status.str.contains("perda", regex=False),
+        entrada > prazo - dia1,
+        mot != "",
+        saida > prazo,
+        saida > prazo - dia1,
+        saida.notna(),
+        entregue,
+    ], [1, 3, 2, 4, 5, 6, 7, 8, 9, 10, 11], default=8)
+    ca = pd.DataFrame({"base": base[falhou], "causa": causa[falhou.to_numpy()]}).value_counts().rename("pacotes").reset_index()
     return {"MENSAL": fechar(g, COLS), "DIARIO": fechar(d, COLS_DIA), "CIDADES": fechar(c, COLS_CID),
             "OCORRENCIAS": fechar(o, COLS_OCO), "DIARIO_EMB": fechar(de, COLS_DEMB),
-            "MOTORISTAS": fechar(mo, COLS_MOT), "HUBS": fechar(h, COLS_HUB)}
+            "MOTORISTAS": fechar(mo, COLS_MOT), "HUBS": fechar(h, COLS_HUB), "CAUSAS": fechar(ca, COLS_CAU)}
 
 
 # ---------------------------------------------------------------- Drive
@@ -470,7 +495,7 @@ def publicar(pasta_sla, enviar, cache, novos, log=print):
             t["ano"], t["mes"] = t["ano"].astype(int), t["mes"].astype(int)
         saida[aba] = t
     ano = saida["MENSAL"]["ano"].max()
-    for aba in ("PERDAS", "PERDAS_DET"):   # lidas do cache como texto
+    for aba in ("PERDAS", "PERDAS_DET", "PERDAS_ONDE"):   # lidas do cache como texto
         for c in ("qtd", "valor"):
             if c in saida[aba].columns:
                 saida[aba][c] = pd.to_numeric(saida[aba][c], errors="coerce").fillna(0)
@@ -509,7 +534,8 @@ def perdas_mes(df, ano, mes, fonte):
         "motorista": txt("distribuidor").replace("", "Sem motorista"),
         "valor": _reais(_col(df, "deducaopenal")),
         "data": txt("datahoradadeterminacaodaresponsabilidade").str[:10], "waybill": txt("numerodowaybill"),
-        "ultimo_rastreio": txt("ultimorastreio").str[:60]})
+        "ultimo_rastreio": txt("ultimorastreio").str[:60],
+        "ponto": txt("ultimopontoderastreio").replace("", "N/D")})
     t = t[t["base"] != ""]
     agora = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
     def fechar(x, uf, cols):
@@ -517,7 +543,9 @@ def perdas_mes(df, ano, mes, fonte):
     saida = []
     for uf, u in t.groupby(t["base"].str[:2]):
         p = u.groupby(["base", "tipo", "motorista"], as_index=False).agg(qtd=("valor", "size"), valor=("valor", "sum"))
-        saida.append({"PERDAS": fechar(p, uf, COLS_PER), "PERDAS_DET": fechar(u, uf, COLS_PDET)})
+        sem = u[u["motorista"] == "Sem motorista"].assign(rastreio=lambda x: x["ultimo_rastreio"].str[:40].replace("", "N/D"))
+        o = sem.groupby(["base", "ponto", "rastreio"], as_index=False).agg(qtd=("valor", "size"), valor=("valor", "sum"))
+        saida.append({"PERDAS": fechar(p, uf, COLS_PER), "PERDAS_DET": fechar(u, uf, COLS_PDET), "PERDAS_ONDE": fechar(o, uf, COLS_POND)})
     return saida
 
 
@@ -525,13 +553,15 @@ def perdas_novas(svc, sessao, cache, log=print):
     """Refaz os meses cuja planilha de perdas mudou. O ano vem da data da determinacao."""
     t = cache["PERDAS"]
     feitos = {int(m): str(f) for m, f in t[["mes", "fonte"]].itertuples(index=False)} if len(t) else {}
+    t = cache["PERDAS_ONDE"]
+    f_onde = {int(m): str(f) for m, f in t[["mes", "fonte"]].itertuples(index=False)} if len(t) else {}
     novos = []
     for f in _filhos(svc, PASTA_PERDAS, f"and mimeType = '{PLANILHA_MIME}'"):
         m = re.match(r"\s*(\d+)\s*\.\s*Perdas_", f["name"])
         if not m:
             continue
         mes, fonte = int(m.group(1)), f"perdas:{f['id']}:{f['modifiedTime']}"
-        if feitos.get(mes) == fonte:
+        if feitos.get(mes) == fonte and f_onde.get(mes) == fonte:
             continue
         log(f"   [EVOLUCAO] perdas de {MESES[mes - 1]}")
         df = ler_planilha(sessao, f["id"])
@@ -554,13 +584,13 @@ def atualizar(svc, sessao, pasta_sla, enviar, atuais=None, log=print):
     def feitos(aba):
         t = cache[aba]
         return {(int(a), int(m), u): str(f) for a, m, u, f in t[["ano", "mes", "uf", "fonte"]].itertuples(index=False)} if len(t) else {}
-    f_mes, f_dia = feitos("MENSAL"), feitos("DIARIO")
+    f_mes, f_dia, f_cau = feitos("MENSAL"), feitos("DIARIO"), feitos("CAUSAS")
     novos = []
     for ano, mes, uf, fid, mod in fontes_mensais(svc, pasta_sla):
         if (ano, mes) == (hoje.year, hoje.month):
             continue
         fonte = f"pasta:{fid}:{mod}"
-        if f_mes.get((ano, mes, uf)) == fonte and f_dia.get((ano, mes, uf)) == fonte:
+        if f_mes.get((ano, mes, uf)) == fonte and f_dia.get((ano, mes, uf)) == fonte and f_cau.get((ano, mes, uf)) == fonte:
             continue
         log(f"   [EVOLUCAO] {MESES[mes - 1]} {uf} (pasta do mes)")
         try:
