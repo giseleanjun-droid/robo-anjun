@@ -40,6 +40,11 @@ from API.srm_api import (SRM, SessaoExpirada, ErroSRM, TEMPO_ESTIMADO_ENTREGA, T
 from FUNCTIONS.enxugar import enxugar_bd
 from drive_api import atualizar_planilha
 import evolucao_mensal
+try:   # matriz única SLA + Backlog (se faltar algo, o robô segue igual, só sem a matriz)
+    import matriz_nuvem
+except Exception as _e:
+    matriz_nuvem = None
+    print(f"(matriz desligada: {_e})", flush=True)
 
 TODOS = ["AC", "MS", "MT", "TO", "RO", "GO", "DF"]
 ESTADOS = os.environ.get("ESTADOS", " ".join(TODOS)).split()
@@ -156,6 +161,8 @@ def sla(srm, grupo):
             RESUMOS_MES.append(evolucao_mensal.resumos(bruto, hoje.year, hoje.month, uf, "atual"))
         except Exception as e:
             log(f"   [EVOLUCAO] {uf}: {e}")
+        if matriz_nuvem:
+            matriz_nuvem.coletar("SLA", uf, bruto, log)
         df, resumo = enxugar_bd(bruto)
         log(f"SLA {uf}: {resumo}")
         gravar(df, PASTA_SLA, f"BD_{uf}")
@@ -182,6 +189,8 @@ def backlog(srm, ufs):
             continue
         gravar(df, PASTA_BACKLOG, f"BD_{uf}")
         log(f"OK BACKLOG {uf}: {fmt(len(df))} linhas")
+        if matriz_nuvem:
+            matriz_nuvem.coletar("BACKLOG", uf, df, log)
     log(f"BACKLOG {'+'.join(ufs)}: {time.time() - t0:.0f}s")
     return tudo
 
@@ -257,6 +266,18 @@ def main():
         except Exception as e:
             log(f"[ERRO] EVOLUCAO MENSAL: {e}")
             falhas.append("EVOLUCAO")
+
+    # matriz única SLA + Backlog: só com todos os estados (rodada só de Backlog usa o SLA guardado das 04h)
+    if matriz_nuvem and set(TODOS) <= set(ESTADOS) and not falhas:
+        try:
+            import drive_api
+            from google.auth.transport.requests import AuthorizedSession
+            svc = drive_api._svc()
+            matriz_nuvem.publicar(svc, AuthorizedSession(svc._http.credentials), PASTA_SLA, atualizar_planilha,
+                                  completo=("SLA" in TIPOS and "BACKLOG" in TIPOS), log=log)
+        except Exception as e:
+            log(f"[ERRO] MATRIZ: {e}")
+            falhas.append("MATRIZ")
 
     if falhas:
         log("FIM COM FALHAS: " + ", ".join(falhas))

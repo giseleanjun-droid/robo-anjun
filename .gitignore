@@ -10,3 +10,4 @@ logs/
 *.xlsx
 conta_servico.json
 robo/historico_saida/
+robo/_cache_matriz/

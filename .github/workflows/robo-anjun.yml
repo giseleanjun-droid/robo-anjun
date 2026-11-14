@@ -2,7 +2,7 @@ name: Robo Anjun SRM
 
 on:
   # Horarios: quem dispara e o DESPERTADOR (Despertador.gs no Apps Script do SLA GO):
-  #   04h completo, 15h so backlog, 19h seg-sex so backlog. O agendador do GitHub atrasava horas.
+  #   04h completo, 14h so backlog, 19h seg-sex so backlog. O agendador do GitHub atrasava horas.
   workflow_dispatch:
     inputs:
       estados:
@@ -26,6 +26,7 @@ jobs:
       TIPOS: ${{ github.event.inputs.tipos || 'SLA BACKLOG' }}
       SRM_SESSAO: /tmp/segredos/SRM.json
       DRIVE_TOKEN: /tmp/segredos/token_drive.json
+      MATRIZ_CACHE: ${{ github.workspace }}/robo/_cache_matriz
       ALERTA_REMETENTE: ${{ secrets.ALERTA_REMETENTE }}
       ALERTA_SENHA: ${{ secrets.ALERTA_SENHA }}
       ALERTA_PARA: ${{ secrets.ALERTA_PARA }}
@@ -52,9 +53,24 @@ jobs:
           test -s /tmp/segredos/SRM.json || { echo "Segredo SRM_JSON vazio"; exit 1; }
           test -s /tmp/segredos/token_drive.json || { echo "Segredo DRIVE_TOKEN_JSON vazio"; exit 1; }
 
+      # SLA das 04h guardado para as rodadas so de Backlog (matriz SLA + BACKLOG)
+      - name: Recuperar SLA guardado (matriz)
+        uses: actions/cache/restore@v4
+        with:
+          path: robo/_cache_matriz
+          key: matriz-${{ github.run_id }}
+          restore-keys: matriz-
+
       - name: Rodar robo (API do SRM -> Planilhas Google)
         working-directory: robo
         run: python -u run_cloud.py
+
+      - name: Guardar SLA (matriz)
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: robo/_cache_matriz
+          key: matriz-${{ github.run_id }}
 
       - name: Apagar segredos
         if: always()

@@ -1,0 +1,191 @@
+# -*- coding: utf-8 -*-
+"""
+matriz_nuvem.py - liga a MATRIZ única (SLA + BACKLOG) ao robô da nuvem.
+
+O robô chama:
+  coletar("SLA", uf, bruto)        logo depois de baixar o SLA de cada estado
+  coletar("BACKLOG", uf, df)       logo depois de baixar o Backlog de cada estado
+  publicar(...)                    no fim da rodada (só com todos os estados)
+
+Nada aqui mexe nos BD_<UF> nem nas dashboards: se algo falhar, só a matriz deixa de atualizar.
+
+Planilhas usadas (na pasta "Bases Consolidadas" do SLA; a conta de serviço só ATUALIZA, então
+precisam ser criadas uma vez pela Gisele, vazias):
+  NOME_MATRIZ  - a matriz (o robô troca o conteúdo; a aba _HISTORICO é lida antes, para o "melhorou/piorou")
+  NOME_GRUPOS  - BASE x GRUPO WHATSAPP x LINK (a Gisele preenche; o robô só acrescenta bases novas)
+
+As rodadas das 14h/19h só baixam o Backlog: o SLA das 04h fica guardado em CACHE_DIR (o GitHub
+guarda essa pasta entre as rodadas com actions/cache).
+"""
+import io
+import os
+import pickle
+import sys
+import tempfile
+import datetime as dt
+from pathlib import Path
+from urllib.parse import quote
+
+import pandas as pd
+
+AQUI = Path(__file__).resolve().parent
+sys.path.insert(0, str(AQUI / "MATRIZ"))
+import motor    # noqa: E402
+import matriz   # noqa: E402
+
+NOME_MATRIZ = os.environ.get("NOME_MATRIZ", "MATRIZ SLA + BACKLOG")
+NOME_GRUPOS = os.environ.get("NOME_GRUPOS", "GRUPOS WHATSAPP")
+CACHE_DIR = Path(os.environ.get("MATRIZ_CACHE", AQUI / "_cache_matriz"))
+PLANILHA_MIME = "application/vnd.google-apps.spreadsheet"
+
+_RES = {"SLA": [], "BACKLOG": []}
+
+
+def coletar(tipo, uf, df, log=print):
+    """Calcula na hora (o df bruto não fica guardado). Erro aqui nunca derruba a rodada."""
+    try:
+        f = motor.calcular_sla if tipo == "SLA" else motor.calcular_backlog
+        _RES[tipo].append(f(df))
+    except Exception as e:
+        log(f"   [MATRIZ] {tipo} {uf}: não calculado ({e})")
+
+
+def _juntar(lista):
+    return matriz._juntar(lista) if lista else None
+
+
+def _cache_salvar(nome, obj):
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    with open(CACHE_DIR / f"{nome}.pkl", "wb") as fh:
+        pickle.dump(obj, fh)
+
+
+def _cache_ler(nome):
+    p = CACHE_DIR / f"{nome}.pkl"
+    if not p.exists():
+        return None
+    with open(p, "rb") as fh:
+        return pickle.load(fh)
+
+
+def _achar(svc, pasta, nome):
+    q = (f"'{pasta}' in parents and name = '{nome.replace(chr(39), chr(92) + chr(39))}' "
+         f"and trashed = false and mimeType = '{PLANILHA_MIME}'")
+    r = svc.files().list(q=q, fields="files(id)", orderBy="modifiedTime desc", pageSize=5,
+                         supportsAllDrives=True, includeItemsFromAllDrives=True).execute().get("files", [])
+    return r[0]["id"] if r else None
+
+
+def _ler_aba(sessao, file_id, aba):
+    """Uma aba da Planilha Google como DataFrame (CSV pelo export do Google, sem a API do Sheets)."""
+    url = f"https://docs.google.com/spreadsheets/d/{file_id}/gviz/tq?tqx=out:csv&headers=1&sheet={quote(aba)}"
+    r = sessao.get(url, timeout=300)
+    r.raise_for_status()
+    return pd.read_csv(io.BytesIO(r.content), dtype=str, keep_default_na=False)
+
+
+def ler_historico(sessao, file_id, log=print):
+    try:
+        h = _ler_aba(sessao, file_id, "_HISTORICO")
+        h.columns = [str(c).strip() for c in h.columns]
+        if "data" not in h.columns:   # aba ainda não existe (1ª rodada): o gviz devolve a 1ª aba
+            return None
+        h = h[[c for c in matriz.COLS_HIST if c in h.columns]]
+        for c in h.columns:
+            if c not in ("data", "uf", "base"):
+                h[c] = pd.to_numeric(h[c].str.replace("%", "").str.replace(",", "."), errors="coerce")
+        log(f"   [MATRIZ] histórico lido: {len(h)} linhas")
+        return h
+    except Exception as e:
+        log(f"   [MATRIZ] histórico não lido ({e}) - começa do zero")
+        return None
+
+
+def ler_grupos(sessao, file_id, log=print):
+    """{base: {'nome':..., 'link':...}} da planilha GRUPOS WHATSAPP (colunas BASE, GRUPO WHATSAPP, LINK DO GRUPO)."""
+    try:
+        g = _ler_aba(sessao, file_id, "GRUPOS")
+    except Exception:
+        try:
+            r = sessao.get(f"https://docs.google.com/spreadsheets/d/{file_id}/export?format=csv", timeout=120)
+            r.raise_for_status()
+            g = pd.read_csv(io.BytesIO(r.content), dtype=str, keep_default_na=False)
+        except Exception as e:
+            log(f"   [MATRIZ] grupos não lidos ({e})")
+            return {}, pd.DataFrame()
+    g.columns = [motor._norm(c) for c in g.columns]
+    if "base" not in g.columns:
+        return {}, pd.DataFrame()
+    nome = next((c for c in g.columns if "grupo" in c and "link" not in c), None)
+    link = next((c for c in g.columns if "link" in c), None)
+    out = {}
+    for r in g.to_dict("records"):
+        b = str(r.get("base", "")).strip().upper()
+        if b:
+            out[b] = {"nome": str(r.get(nome, "") or "").strip(), "link": str(r.get(link, "") or "").strip()}
+    return out, g
+
+
+def atualizar_grupos(svc, pasta, enviar, grupos, bases, log=print):
+    """Acrescenta na planilha de grupos as bases que ainda não estão lá (não apaga nada que a Gisele escreveu)."""
+    novas = [b for b in bases if b not in grupos]
+    if not novas:
+        return
+    linhas = [{"UF": b[:2], "BASE": b, "GRUPO WHATSAPP": v.get("nome", ""), "LINK DO GRUPO": v.get("link", "")}
+              for b, v in grupos.items()]
+    linhas += [{"UF": b[:2], "BASE": b, "GRUPO WHATSAPP": "", "LINK DO GRUPO": ""} for b in novas]
+    df = pd.DataFrame(linhas).sort_values(["UF", "BASE"])
+    tmp = Path(tempfile.gettempdir()) / "GRUPOS_WHATSAPP.xlsx"
+    with pd.ExcelWriter(tmp) as w:
+        df.to_excel(w, sheet_name="GRUPOS", index=False)
+    enviar(tmp, pasta, NOME_GRUPOS)
+    tmp.unlink(missing_ok=True)
+    log(f"   [MATRIZ] {len(novas)} base(s) nova(s) na planilha {NOME_GRUPOS}")
+
+
+def publicar(svc, sessao, pasta, enviar, completo, log=print):
+    """
+    completo = a rodada baixou SLA e Backlog de todos os estados.
+    Rodada só de Backlog: usa o SLA guardado da rodada das 04h.
+    """
+    S = _juntar(_RES["SLA"])
+    B = _juntar(_RES["BACKLOG"])
+    if S is not None:
+        _cache_salvar("sla", S)
+    else:
+        S = _cache_ler("sla")
+        if S is None:
+            raise RuntimeError("sem SLA nesta rodada e sem SLA guardado (rode uma rodada completa)")
+        log(f"   [MATRIZ] usando o SLA guardado de {S['hoje']:%d/%m %H:%M}")
+    if B is not None:
+        _cache_salvar("backlog", B)
+    else:
+        B = _cache_ler("backlog")
+        if B is None:
+            raise RuntimeError("sem Backlog nesta rodada e sem Backlog guardado")
+
+    id_matriz = _achar(svc, pasta, NOME_MATRIZ)
+    if not id_matriz:
+        raise RuntimeError(f"planilha '{NOME_MATRIZ}' não existe na pasta do SLA (crie uma vazia; o robô não cria arquivos)")
+    hist = ler_historico(sessao, id_matriz, log)
+    id_grupos = _achar(svc, pasta, NOME_GRUPOS)
+    grupos = {}
+    if id_grupos:
+        grupos, _ = ler_grupos(sessao, id_grupos, log)
+    else:
+        log(f"   [MATRIZ] planilha '{NOME_GRUPOS}' não existe ainda - mensagens sem grupo")
+
+    # só a rodada completa (04h) tira a foto do dia: o "melhorou/piorou" compara 04h com 04h
+    tmp = Path(tempfile.gettempdir()) / "MATRIZ_SLA_BACKLOG.xlsx"
+    _, msgs, hist_novo = matriz.gerar(S, B, tmp, hist_antigo=hist, grupos=grupos, links=None,
+                                      tirar_foto=completo)
+    enviar(tmp, pasta, NOME_MATRIZ)
+    tmp.unlink(missing_ok=True)
+    log(f"   [MATRIZ] OK: {len(msgs)} bases, histórico {len(hist_novo)} linhas")
+
+    if id_grupos:
+        bases = sorted(set(S["bases"]["base"]) | set(B["bases"]["base"]))
+        try:
+            atualizar_grupos(svc, pasta, enviar, grupos, bases, log)
+        except Exception as e:
+            log(f"   [MATRIZ] grupos não atualizados ({e})")
