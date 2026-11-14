@@ -126,6 +126,40 @@ def ler_grupos(sessao, file_id, log=print):
     return out, g
 
 
+NOME_PASTA_BASES = os.environ.get("NOME_PASTA_BASES", "PLANILHAS DAS BASES (SLA + BACKLOG)")
+SUFIXO_BASE = " - SLA + BACKLOG"
+NOME_DADOS = "_DADOS_BASES.bin"
+
+
+def planilhas_das_bases(svc, pasta):
+    """({base: link}, id do _DADOS_BASES.bin) da pasta das planilhas das bases."""
+    q = (f"'{pasta}' in parents and name = '{NOME_PASTA_BASES}' and trashed = false "
+         f"and mimeType = 'application/vnd.google-apps.folder'")
+    p = svc.files().list(q=q, fields="files(id)", supportsAllDrives=True, includeItemsFromAllDrives=True).execute().get("files", [])
+    if not p:
+        return {}, None
+    links, id_dados, token = {}, None, None
+    while True:
+        r = svc.files().list(q=f"'{p[0]['id']}' in parents and trashed = false", fields="nextPageToken,files(id,name,mimeType)",
+                             pageSize=1000, pageToken=token, supportsAllDrives=True, includeItemsFromAllDrives=True).execute()
+        for f in r.get("files", []):
+            if f["name"] == NOME_DADOS:
+                id_dados = f["id"]
+            elif f["name"].endswith(SUFIXO_BASE) and f["mimeType"] == PLANILHA_MIME:
+                links[f["name"][:-len(SUFIXO_BASE)].strip().upper()] = f"https://docs.google.com/spreadsheets/d/{f['id']}/edit"
+        token = r.get("nextPageToken")
+        if not token:
+            return links, id_dados
+
+
+def enviar_dados_bases(svc, file_id, S, B):
+    import gzip
+    from googleapiclient.http import MediaIoBaseUpload
+    dados = gzip.compress(pickle.dumps({"S": S, "B": B, "versao": 1}, protocol=5), compresslevel=6)
+    media = MediaIoBaseUpload(io.BytesIO(dados), mimetype="application/octet-stream", resumable=True)
+    svc.files().update(fileId=file_id, media_body=media, supportsAllDrives=True).execute()
+
+
 def atualizar_grupos(svc, pasta, enviar, grupos, bases, log=print):
     """Acrescenta na planilha de grupos as bases que ainda não estão lá (não apaga nada que a Gisele escreveu)."""
     novas = [b for b in bases if b not in grupos]
@@ -175,13 +209,28 @@ def publicar(svc, sessao, pasta, enviar, completo, log=print):
     else:
         log(f"   [MATRIZ] planilha '{NOME_GRUPOS}' não existe ainda - mensagens sem grupo")
 
+    # planilhas das bases (criadas pela Gisele com o CriarPlanilhasBases.gs): links + dados para o robô público
+    links, id_dados = {}, None
+    try:
+        links, id_dados = planilhas_das_bases(svc, pasta)
+        log(f"   [MATRIZ] planilhas das bases: {len(links)} encontradas")
+    except Exception as e:
+        log(f"   [MATRIZ] pasta das planilhas das bases não lida ({e})")
+
     # só a rodada completa (04h) tira a foto do dia: o "melhorou/piorou" compara 04h com 04h
     tmp = Path(tempfile.gettempdir()) / "MATRIZ_SLA_BACKLOG.xlsx"
-    _, msgs, hist_novo = matriz.gerar(S, B, tmp, hist_antigo=hist, grupos=grupos, links=None,
+    _, msgs, hist_novo = matriz.gerar(S, B, tmp, hist_antigo=hist, grupos=grupos, links=links,
                                       tirar_foto=completo)
     enviar(tmp, pasta, NOME_MATRIZ)
     tmp.unlink(missing_ok=True)
     log(f"   [MATRIZ] OK: {len(msgs)} bases, histórico {len(hist_novo)} linhas")
+
+    if id_dados:   # SLA + Backlog de todas as bases, compactado, para o robô público gravar as 95 planilhas
+        try:
+            enviar_dados_bases(svc, id_dados, S, B)
+            log("   [MATRIZ] dados das bases enviados")
+        except Exception as e:
+            log(f"   [MATRIZ] dados das bases não enviados ({e})")
 
     if id_grupos:
         bases = sorted(set(S["bases"]["base"]) | set(B["bases"]["base"]))

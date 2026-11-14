@@ -54,8 +54,10 @@ def montar(base, data_txt, ontem_txt, s, se, b, ant, tiktok, ofensores, link):
     tiktok = lista de dicts (pacotes TikTok em aberto: waybill, cidade, motorista, em_rota, diff, dias)
     ofensores = lista de (motorista, qtd, valor)
     """
-    g = lambda d, k, pad=0: (d or {}).get(k, pad)
     m = f"*📊 BOLETIM DIÁRIO — {base} · {data_txt}*\n\n"
+    if link:   # link único da planilha (SLA + Backlog) no topo; a planilha é fechada: a base pede acesso
+        m += f"🔗 *Sua planilha SLA + Backlog:*\n{link}\n_(se pedir acesso, clique em \"Solicitar acesso\")_\n\n"
+    m += f"⬇️ *RESUMO DE ONTEM ({ontem_txt}) E PENDÊNCIAS DE HOJE*\n\n"
 
     if s:
         m += "📊 *PERFORMANCE SLA ANJUN*\n"
@@ -91,8 +93,6 @@ def montar(base, data_txt, ontem_txt, s, se, b, ant, tiktok, ofensores, link):
             m += f"- {nome}: {_br(q)} ({rs(v)})\n"
         m += "\n"
 
-    if link:
-        m += f"🔗 *Sua planilha:* {link}\n"
     m += "⚠️ *AÇÃO:* Priorizar Atrasados, TikTok e +7 dias!"
     return m
 
@@ -116,9 +116,11 @@ def _bloco_tiktok(k, lista, ontem_txt):
         por_mot = {}
         for x in rota:
             por_mot.setdefault(x["motorista"], []).append(x)
-        for mot, xs in por_mot.items():
+        for n, (mot, xs) in enumerate(por_mot.items()):
             if usadas >= MAX_AJ:
                 break
+            if n:
+                m += "\n"   # linha em branco entre motoristas (fica fácil copiar o bloco de cada um)
             m += f"👤 *{mot}*\n"
             for x in xs:
                 if usadas < MAX_AJ:
@@ -132,5 +134,5 @@ def _bloco_tiktok(k, lista, ontem_txt):
                 m += f"{marca(x)} {x['waybill']} · {x['cidade']}{mot}\n"
             usadas += 1
     if len(lista) > MAX_AJ:
-        m += f"… e mais {len(lista) - MAX_AJ} na planilha da base\n"
+        m += f"… e mais {len(lista) - MAX_AJ} na sua planilha (aba 📋 SLA PACOTES, linhas pretas = TikTok)\n"
     return m + "🔴 atrasado · 🟡 vence hoje · ⚠️ +7 dias parado\n\n"
