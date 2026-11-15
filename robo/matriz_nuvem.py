@@ -160,6 +160,64 @@ def enviar_dados_bases(svc, file_id, S, B):
     svc.files().update(fileId=file_id, media_body=media, supportsAllDrives=True).execute()
 
 
+NOME_EXTRA = "_DASH_EXTRA.json"   # criado uma vez pela Gisele (dashCriarArquivoExtra no Apps Script); o robô só atualiza
+
+
+def _tab(df, cols, arred=None):
+    """DataFrame -> {"c": colunas, "d": linhas} (JSON enxuto para a dashboard)."""
+    if df is None or len(df) == 0:
+        return {"c": cols, "d": []}
+    x = df.reindex(columns=cols).copy()
+    for c in x.columns:
+        if pd.api.types.is_float_dtype(x[c]):
+            x[c] = x[c].round((arred or {}).get(c, 3))
+    x = x.astype(object).where(x.notna(), None)
+    return {"c": cols, "d": x.values.tolist()}
+
+
+def montar_extra(S, B, hist):
+    """Dados que só o robô calcula, para as abas novas da dashboard."""
+    import datetime as _dt
+    km = motor.km_da_malha()
+    dv = S.get("dist_vol", pd.DataFrame()).copy()
+    if len(dv):
+        dv["km"] = [km.get((b, c)) for b, c in zip(dv["base"], motor._sem_acento_upper(dv["cidade"]))]
+    e = S.get("entradas", pd.DataFrame())
+    return {
+        "gerado": _dt.datetime.now(motor.FUSO).strftime("%d/%m/%Y %H:%M"),
+        "sla_ref": f"{S['hoje']:%d/%m %H:%M}", "bl_ref": f"{B['hoje']:%d/%m %H:%M}",
+        "mes": f"{S['hoje']:%Y-%m}", "min_rota": motor.MIN_ROTA, "hora_corte": motor.HORA_CORTE,
+        "bases": _tab(S["bases"], ["uf", "base", "dem_mes", "suc_mes", "demb_mes", "sucb_mes", "demm_mes", "sucm_mes", "justm_mes",
+                                   "dem_ontem", "suc_ontem", "dem_apos9", "falha_apos9", "atrasado", "hoje", "amanha", "semana",
+                                   "backlog", "na_base", "em_rota", "extravio"]),
+        "prod": _tab(S.get("prod"), ["uf", "base", "entregas_dia", "motoristas_dia", "por_motorista", "dias"], {"entregas_dia": 1, "motoristas_dia": 1, "por_motorista": 1}),
+        "bl": _tab(B["bases"], ["uf", "base", "total", "valor", "vencidos", "vence_hoje", "extravio", "perdas", "valor_perdas"], {"valor": 2, "valor_perdas": 2}),
+        "dist": _tab(dv, ["uf", "base", "cidade", "km", "prazo_dias", "pacotes", "no_prazo", "justificadas", "falhas", "media_dia", "dias", "dias_abaixo"],
+                     {"km": 0, "media_dia": 1}),
+        "entradas": _tab(e, ["uf", "hub", "base", "dia", "recebidos", "apos_corte", "primeira", "ultima"], {"primeira": 2, "ultima": 2}),
+        "hist": _tab(hist, ["data", "uf", "base", "sla_a_ontem", "sla_b_ontem", "sla_a_mes", "sla_b_mes", "atrasado", "bl_total",
+                            "bl_extravio", "bl_perdas", "bl_valor_perdas"]),
+        "perdas": _tab(B.get("perdas"), ["uf", "base", "waybill", "emb", "motorista", "cidade", "valor", "motivo", "dias", "dia"], {"valor": 2}),
+        "npb": _tab(B.get("nao_pertence"), ["uf", "base", "cidade", "cep", "base_malha", "diag", "waybill", "dia"]),
+    }
+
+
+def enviar_extra(svc, pasta, extra, log=print):
+    import json as _json
+    from googleapiclient.http import MediaIoBaseUpload
+    fid = None
+    q = f"'{pasta}' in parents and name = '{NOME_EXTRA}' and trashed = false"
+    r = svc.files().list(q=q, fields="files(id)", supportsAllDrives=True, includeItemsFromAllDrives=True).execute().get("files", [])
+    if not r:
+        log(f"   [MATRIZ] {NOME_EXTRA} não existe na pasta do SLA (rode dashCriarArquivoExtra no Apps Script) - abas novas da dash sem dados")
+        return
+    fid = r[0]["id"]
+    corpo = _json.dumps(extra, ensure_ascii=False, separators=(",", ":"), default=str).encode("utf-8")
+    svc.files().update(fileId=fid, media_body=MediaIoBaseUpload(io.BytesIO(corpo), mimetype="application/json", resumable=True),
+                       supportsAllDrives=True).execute()
+    log(f"   [MATRIZ] dados extras da dashboard enviados ({len(corpo) // 1024} KB)")
+
+
 def atualizar_grupos(svc, pasta, enviar, grupos, bases, conhecidas=(), log=print):
     """Acrescenta na planilha de grupos só as bases NOVAS de verdade (nunca vistas no histórico).
     Base que a Gisele apagou da planilha (inativa) não volta. Não apaga nada que ela escreveu."""
@@ -225,6 +283,11 @@ def publicar(svc, sessao, pasta, enviar, completo, log=print):
     enviar(tmp, pasta, NOME_MATRIZ)
     tmp.unlink(missing_ok=True)
     log(f"   [MATRIZ] OK: {len(msgs)} bases, histórico {len(hist_novo)} linhas")
+
+    try:   # dados extras para as abas novas da dashboard (distância, transporte, previsão, alertas, perdas, CEP, ranking)
+        enviar_extra(svc, pasta, montar_extra(S, B, hist_novo), log)
+    except Exception as e:
+        log(f"   [MATRIZ] dados extras da dashboard não enviados ({e})")
 
     if id_dados:   # SLA + Backlog de todas as bases, compactado, para o robô público gravar as 95 planilhas
         try:
