@@ -76,24 +76,45 @@ def _achar(svc, pasta, nome):
     return r[0]["id"] if r else None
 
 
-def _ler_aba(sessao, file_id, aba):
+def _ler_aba(sessao, file_id, aba, intervalo=None):
     """Uma aba da Planilha Google como DataFrame (CSV pelo export do Google, sem a API do Sheets)."""
     url = f"https://docs.google.com/spreadsheets/d/{file_id}/gviz/tq?tqx=out:csv&headers=1&sheet={quote(aba)}"
+    if intervalo:   # abas da matriz têm título na linha 1 e cabeçalho na linha 2
+        url += f"&range={intervalo}"
     r = sessao.get(url, timeout=300)
     r.raise_for_status()
     return pd.read_csv(io.BytesIO(r.content), dtype=str, keep_default_na=False)
 
 
+def _num_br(v):
+    """'87,3%' -> 0.873 · 'R$ 1.234,56' -> 1234.56 · '1.234' -> 1234 (números como o Google Sheets exporta)."""
+    t = str(v or "").strip().replace("R$", "").replace(" ", "").replace(" ", "")
+    if not t:
+        return float("nan")
+    pct = t.endswith("%")
+    t = t.rstrip("%")
+    if "," in t and "." in t:          # o último separador é o decimal ('216,418.65' ou '216.418,65')
+        dec = "." if t.rfind(".") > t.rfind(",") else ","
+        t = t.replace("," if dec == "." else ".", "").replace(",", ".")
+    elif "," in t:                       # só vírgula: milhar se tiver 3 dígitos depois, senão decimal
+        t = t.replace(",", "") if len(t.split(",")[-1]) == 3 else t.replace(",", ".")
+    try:
+        x = float(t)
+    except ValueError:
+        return float("nan")
+    return x / 100 if pct else x
+
+
 def ler_historico(sessao, file_id, log=print):
     try:
-        h = _ler_aba(sessao, file_id, "_HISTORICO")
+        h = _ler_aba(sessao, file_id, "_HISTORICO", "A2:Z")
         h.columns = [str(c).strip() for c in h.columns]
         if "data" not in h.columns:   # aba ainda não existe (1ª rodada): o gviz devolve a 1ª aba
             return None
         h = h[[c for c in matriz.COLS_HIST if c in h.columns]]
         for c in h.columns:
             if c not in ("data", "uf", "base"):
-                h[c] = pd.to_numeric(h[c].str.replace("%", "").str.replace(",", "."), errors="coerce")
+                h[c] = h[c].map(_num_br)
         log(f"   [MATRIZ] histórico lido: {len(h)} linhas")
         return h
     except Exception as e:
