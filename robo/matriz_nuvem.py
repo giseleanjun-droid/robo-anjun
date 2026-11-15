@@ -160,9 +160,10 @@ def enviar_dados_bases(svc, file_id, S, B):
     svc.files().update(fileId=file_id, media_body=media, supportsAllDrives=True).execute()
 
 
-def atualizar_grupos(svc, pasta, enviar, grupos, bases, log=print):
-    """Acrescenta na planilha de grupos as bases que ainda não estão lá (não apaga nada que a Gisele escreveu)."""
-    novas = [b for b in bases if b not in grupos]
+def atualizar_grupos(svc, pasta, enviar, grupos, bases, conhecidas=(), log=print):
+    """Acrescenta na planilha de grupos só as bases NOVAS de verdade (nunca vistas no histórico).
+    Base que a Gisele apagou da planilha (inativa) não volta. Não apaga nada que ela escreveu."""
+    novas = [b for b in bases if b not in grupos and b not in conhecidas]
     if not novas:
         return
     linhas = [{"UF": b[:2], "BASE": b, "GRUPO WHATSAPP": v.get("nome", ""), "LINK DO GRUPO": v.get("link", "")}
@@ -235,6 +236,7 @@ def publicar(svc, sessao, pasta, enviar, completo, log=print):
     if id_grupos:
         bases = sorted(set(S["bases"]["base"]) | set(B["bases"]["base"]))
         try:
-            atualizar_grupos(svc, pasta, enviar, grupos, bases, log)
+            conhecidas = set(hist["base"]) if hist is not None and len(hist) else set()
+            atualizar_grupos(svc, pasta, enviar, grupos, bases, conhecidas, log)
         except Exception as e:
             log(f"   [MATRIZ] grupos não atualizados ({e})")
