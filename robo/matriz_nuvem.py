@@ -204,6 +204,9 @@ def montar_extra(S, B, hist):
     if len(dv):
         dv["km"] = [km.get((b, c)) for b, c in zip(dv["base"], motor._sem_acento_upper(dv["cidade"]))]
     e = S.get("entradas", pd.DataFrame())
+    di = S.get("diario", pd.DataFrame()).copy()      # GEROT: recebimento após 09h e impacto no SLA, dia a dia
+    if len(di):
+        di["uf"] = di["base"].str[:2]
     return {
         "gerado": _dt.datetime.now(motor.FUSO).strftime("%d/%m/%Y %H:%M"),
         "sla_ref": f"{S['hoje']:%d/%m %H:%M}", "bl_ref": f"{B['hoje']:%d/%m %H:%M}",
@@ -216,6 +219,7 @@ def montar_extra(S, B, hist):
         "dist": _tab(dv, ["uf", "base", "cidade", "km", "prazo_dias", "pacotes", "no_prazo", "justificadas", "falhas", "media_dia", "dias", "dias_abaixo"],
                      {"km": 0, "media_dia": 1}),
         "entradas": _tab(e, ["uf", "hub", "base", "dia", "recebidos", "apos_corte", "primeira", "ultima"], {"primeira": 2, "ultima": 2}),
+        "diario": _tab(di, ["uf", "base", "dia", "dem", "suc", "dem_ap9", "suc_ap9", "dem_ne", "suc_ne", "recebido", "recebido_apos9"]),
         "hist": _tab(hist, ["data", "uf", "base", "sla_a_ontem", "sla_b_ontem", "sla_a_mes", "sla_b_mes", "atrasado", "bl_total",
                             "bl_extravio", "bl_perdas", "bl_valor_perdas"]
                      + [c for c in ("bl_vencidos", "bl_valor", "tiktok_aberto") if hist is not None and c in hist.columns]),

@@ -417,6 +417,11 @@ def calcular_sla(df, hoje=None):
     por_dia("entregue", entregue, entrega); por_dia("recebido", pd.Series(True, index=t.index), t["entrada"])
     por_dia("chegou_atrasado", t["entrada"] > t["prazo"], t["entrada"])
     por_dia("recebido_apos9", t["apos_corte"], t["entrada"])
+    # GEROT: pacotes com prazo Anjun no dia que entraram na base a partir das 09h (e quantos deles saíram no prazo)
+    por_dia("dem_ap9", a & t["apos_corte"], t["prazo"]); por_dia("suc_ap9", ok_a & t["apos_corte"], t["prazo"])
+    # ... e os que nem deram entrada na base (senão eles caem no grupo "antes das 09h")
+    sem_ent = t["entrada"].isna()
+    por_dia("dem_ne", a & sem_ent, t["prazo"]); por_dia("suc_ne", ok_a & sem_ent, t["prazo"])
     por_dia("problema", pd.Series(True, index=t.index), t["ocorrencia"])
     for e in DESTAQUES:
         por_dia(f"dem_{e}", a & (t["emb"] == e), t["prazo"]); por_dia(f"suc_{e}", ok_a & (t["emb"] == e), t["prazo"])
