@@ -46,10 +46,12 @@ def _svc():
                 cred.refresh(Request())
         # o padrão da biblioteca espera só 60s; converter GO/DF (7-9 milhões de células) leva mais
         # (19/11: BD_GO falhou 4x com "The read operation timed out")
-        import httplib2
+        # build_http() é a conexão padrão da biblioteca (trata o 308 do envio em partes); só troca a espera
         from google_auth_httplib2 import AuthorizedHttp
-        _servico = build("drive", "v3", http=AuthorizedHttp(cred, http=httplib2.Http(timeout=600)),
-                         cache_discovery=False)
+        from googleapiclient.http import build_http
+        h = build_http()
+        h.timeout = 600
+        _servico = build("drive", "v3", http=AuthorizedHttp(cred, http=h), cache_discovery=False)
     return _servico
 
 
