@@ -44,7 +44,12 @@ def _svc():
             cred = Credentials.from_authorized_user_file(str(token), SCOPES)
             if not cred.valid:
                 cred.refresh(Request())
-        _servico = build("drive", "v3", credentials=cred, cache_discovery=False)
+        # o padrão da biblioteca espera só 60s; converter GO/DF (7-9 milhões de células) leva mais
+        # (19/11: BD_GO falhou 4x com "The read operation timed out")
+        import httplib2
+        from google_auth_httplib2 import AuthorizedHttp
+        _servico = build("drive", "v3", http=AuthorizedHttp(cred, http=httplib2.Http(timeout=600)),
+                         cache_discovery=False)
     return _servico
 
 
