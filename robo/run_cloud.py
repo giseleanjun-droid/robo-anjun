@@ -216,6 +216,16 @@ def main():
                "A proxima rodada agendada tenta de novo.")
         sys.exit(1)
     log("Sessao SRM: ativa")
+    try:   # aviso ANTES de cair: o token do SRM vale 5 dias
+        import vigia_srm
+        h = vigia_srm.validade_horas()
+        if h is not None:
+            log(f"Sessao SRM: vence em {vigia_srm.validade():%d/%m %H:%M} ({h:.0f}h)")
+            if h <= vigia_srm.HORAS_AVISO:
+                alerta(f"⏰ SRM: a sessao vence {vigia_srm.validade():%d/%m as %H:%M} - renove antes",
+                       f"Faltam {h:.0f} horas. Depois disso o robo para e o WhatsApp nao sai.\n\n" + vigia_srm.COMO_RENOVAR)
+    except Exception as e:
+        log(f"(nao consegui ler a validade da sessao: {e})")
 
     falhas, geral = [], None
     ufs = [u for u in TODOS if u in ESTADOS] + [u for u in ESTADOS if u not in TODOS]

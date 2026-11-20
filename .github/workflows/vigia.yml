@@ -1,0 +1,48 @@
+name: Vigia da sessao SRM
+
+# Todo dia às 21h (Brasília): testa a sessão salva do SRM e vê quando ela vence.
+# Só manda e-mail se a sessão já caiu ou vence nas próximas 48h. Não mexe em planilha.
+on:
+  schedule:
+    - cron: "0 0 * * *"      # 21:00 Brasília
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  vigiar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TZ: America/Sao_Paulo
+      SRM_SESSAO: /tmp/segredos/SRM.json
+      ALERTA_REMETENTE: ${{ secrets.ALERTA_REMETENTE }}
+      ALERTA_SENHA: ${{ secrets.ALERTA_SENHA }}
+      ALERTA_PARA: ${{ secrets.ALERTA_PARA }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Instalar bibliotecas
+        run: pip install -r requirements.txt
+
+      - name: Preparar sessao
+        env:
+          SRM_JSON: ${{ secrets.SRM_JSON }}
+        run: |
+          mkdir -p /tmp/segredos
+          printf '%s' "$SRM_JSON" > /tmp/segredos/SRM.json
+          chmod 600 /tmp/segredos/*
+
+      - name: Vigiar
+        working-directory: robo
+        run: python -u vigia_srm.py
+
+      - name: Apagar segredos
+        if: always()
+        run: rm -rf /tmp/segredos
