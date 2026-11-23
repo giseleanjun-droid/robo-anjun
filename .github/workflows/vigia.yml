@@ -3,9 +3,7 @@ name: Vigia da sessao SRM
 # Todo dia às 21h (Brasília): testa a sessão salva do SRM e vê quando ela vence.
 # Só manda e-mail se a sessão já caiu ou vence nas próximas 48h. Não mexe em planilha.
 on:
-  schedule:
-    - cron: "0 0 * * *"      # 21:00 Brasília
-  workflow_dispatch:
+  workflow_dispatch:        # disparado pelo Despertador (Apps Script) às 21h; o agendador do GitHub chegava às 03h
 
 permissions:
   contents: read
