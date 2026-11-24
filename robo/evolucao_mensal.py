@@ -31,10 +31,10 @@ COLS_DIA = ["ano", "mes", "uf", "base", "dia", "pacotes", "no_prazo", "pacotes_b
             "chegou_vencido", "nao_entregue", "ocorrencias", "recebidos", "entregues", "fonte", "atualizado"]
 COLS_DEMB = ["ano", "mes", "uf", "dia", "embarcador", "pacotes", "no_prazo", "chegou_vencido", "fonte", "atualizado"]
 COLS_MOT = ["ano", "mes", "uf", "base", "entregador", "pacotes", "no_prazo", "entregues", "chegou_vencido",
-            "nao_entregue", "fonte", "atualizado"]
+            "nao_entregue", "falhas", "falhas_base", "fonte", "atualizado"]
 COLS_HUB = ["ano", "mes", "uf", "hub", "pacotes", "no_prazo", "chegou_vencido", "fonte", "atualizado"]
 COLS_CID = ["ano", "mes", "uf", "base", "cidade", "pacotes", "no_prazo", "pacotes_base", "no_prazo_base",
-            "chegou_vencido", "entregues", "recebidos", "nao_entregue", "fonte", "atualizado"]
+            "chegou_vencido", "entregues", "recebidos", "nao_entregue", "falhas", "falhas_base", "fonte", "atualizado"]
 COLS_OCO = ["ano", "mes", "uf", "base", "motivo", "pacotes", "fonte", "atualizado"]
 COLS_CAU = ["ano", "mes", "uf", "base", "causa", "pacotes", "fonte", "atualizado"]
 COLS_PER = ["ano", "mes", "uf", "base", "tipo", "motorista", "qtd", "valor", "fonte", "atualizado"]
@@ -159,6 +159,11 @@ def resumos(df, ano, mes, uf, fonte):
         "chegou_vencido": a & (entrada > prazo),
         "nao_entregue": a & ~entregue,
     })
+    # falhas de verdade: prazo JÁ ENCERRADO (antes de hoje) e não entregue no prazo. "pacotes - no_prazo" contava
+    # também pacote que ainda está dentro do prazo. falhas_base = as que chegaram na base a tempo (base/motorista).
+    fechado = a & (prazo < pd.Timestamp.now().normalize())
+    t["falhas"] = fechado & ~t["no_prazo"]
+    t["falhas_base"] = t["falhas"] & ~(entrada > prazo)
     motivo = _col(df, "motivodaocorrencia").astype("string").str.strip()
     t["ocorrencias"] = a & motivo.notna() & (motivo != "")
     # embarcadores pequenos viram OUTROS (mantem a tabela enxuta)
