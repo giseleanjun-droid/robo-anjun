@@ -501,8 +501,21 @@ def calcular_sla(df, hoje=None):
     else:
         dist_vol = pd.DataFrame(columns=["uf", "base", "cidade", "prazo_dias", "pacotes", "no_prazo", "justificadas",
                                          "dias", "media_dia", "dias_abaixo", "falhas"])
+    # ---- reincidência (Central da Operação): quem falha em 3 dias ou mais dos últimos 7 dias encerrados
+    #      motorista: só falhas de pacotes que chegaram na base A TEMPO (não culpa o motorista pelo transporte)
+    d0 = pd.Timestamp(hoje.date())
+    f7 = a & ~ok_a & (t["prazo"] < d0) & (t["prazo"] >= d0 - pd.Timedelta(days=7))
+    rz = pd.DataFrame({"uf": t["uf"], "base": t["base"], "dia": t["prazo"].dt.normalize(), "motorista": t["motorista"],
+                       "cidade": t["cidade"], "a_tempo": ~(t["entrada"] > t["prazo"])})[f7]
+    partes_r = []
+    for tipo, col, filtro in (("motorista", "motorista", rz["a_tempo"] & (rz["motorista"] != "N/D")), ("cidade", "cidade", rz["cidade"] != "N/D")):
+        g = rz[filtro].groupby(["uf", "base", col]).agg(dias=("dia", "nunique"), pacotes=("dia", "size")).reset_index()
+        g = g[g["dias"] >= 3].rename(columns={col: "nome"})
+        g.insert(2, "tipo", tipo)
+        partes_r.append(g)
+    reinc = pd.concat(partes_r, ignore_index=True) if partes_r else pd.DataFrame(columns=["uf", "base", "tipo", "nome", "dias", "pacotes"])
     return {"bases": bases, "emb_base": emb_base, "emb_uf": emb_uf, "diario": diario, "entradas": entradas,
-            "dist_vol": dist_vol, "prod": prod,
+            "dist_vol": dist_vol, "prod": prod, "reinc": reinc,
             "motoristas": motoristas, "cidades": cidades, "lista": lista, "tiktok": tiktok, "hoje": hoje,
             "linhas_bd": len(df)}
 
