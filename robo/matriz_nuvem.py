@@ -134,6 +134,7 @@ def ler_grupos(sessao, file_id, log=print):
         except Exception as e:
             log(f"   [MATRIZ] grupos não lidos ({e})")
             return {}, pd.DataFrame()
+    originais = list(g.columns)          # nomes como a Gisele escreveu (para regravar sem perder colunas, ex.: E-MAIL)
     g.columns = [motor._norm(c) for c in g.columns]
     if "base" not in g.columns:
         return {}, pd.DataFrame()
@@ -143,7 +144,8 @@ def ler_grupos(sessao, file_id, log=print):
     for r in g.to_dict("records"):
         b = str(r.get("base", "")).strip().upper()
         if b:
-            out[b] = {"nome": str(r.get(nome, "") or "").strip(), "link": str(r.get(link, "") or "").strip()}
+            out[b] = {"nome": str(r.get(nome, "") or "").strip(), "link": str(r.get(link, "") or "").strip(),
+                      "_linha": {o: r.get(n, "") for o, n in zip(originais, g.columns)}}
     return out, g
 
 
@@ -250,10 +252,14 @@ def atualizar_grupos(svc, pasta, enviar, grupos, bases, conhecidas=(), log=print
     novas = [b for b in bases if b not in grupos and b not in conhecidas]
     if not novas:
         return
-    linhas = [{"UF": b[:2], "BASE": b, "GRUPO WHATSAPP": v.get("nome", ""), "LINK DO GRUPO": v.get("link", "")}
+    # regrava TODAS as colunas que a Gisele tem na planilha (ex.: E-MAIL DO RESPONSÁVEL), não só as 4 do robô
+    linhas = [v.get("_linha") or {"UF": b[:2], "BASE": b, "GRUPO WHATSAPP": v.get("nome", ""), "LINK DO GRUPO": v.get("link", "")}
               for b, v in grupos.items()]
-    linhas += [{"UF": b[:2], "BASE": b, "GRUPO WHATSAPP": "", "LINK DO GRUPO": ""} for b in novas]
-    df = pd.DataFrame(linhas).sort_values(["UF", "BASE"])
+    cols = list(dict.fromkeys([c for l in linhas for c in l] or ["UF", "BASE", "GRUPO WHATSAPP", "LINK DO GRUPO"]))
+    col_uf = next((c for c in cols if motor._norm(c) == "uf"), "UF")
+    col_base = next((c for c in cols if motor._norm(c) == "base"), "BASE")
+    linhas += [{col_uf: b[:2], col_base: b} for b in novas]
+    df = pd.DataFrame(linhas).reindex(columns=cols).fillna("").sort_values([col_uf, col_base])
     tmp = Path(tempfile.gettempdir()) / "GRUPOS_WHATSAPP.xlsx"
     with pd.ExcelWriter(tmp) as w:
         df.to_excel(w, sheet_name="GRUPOS", index=False)
