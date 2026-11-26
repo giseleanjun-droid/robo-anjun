@@ -305,7 +305,7 @@ def main():
             from google.auth.transport.requests import AuthorizedSession
             svc = drive_api._svc()
             matriz_nuvem.publicar(svc, AuthorizedSession(svc._http.credentials), PASTA_SLA, atualizar_planilha,
-                                  completo=("SLA" in TIPOS and "BACKLOG" in TIPOS), log=log)
+                                  completo=("SLA" in TIPOS and "BACKLOG" in TIPOS), log=log, srm=srm)
         except Exception as e:
             log(f"[ERRO] MATRIZ: {e}")
             falhas.append("MATRIZ")

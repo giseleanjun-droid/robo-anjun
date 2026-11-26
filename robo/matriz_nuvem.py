@@ -70,6 +70,29 @@ def definir_acareacoes(srm, inicio, fim, log=print):
         log(f"   [MATRIZ] Acareação (SRM): não lida ({e})")
 
 
+CONTATOS_SRM = {}   # waybill -> telefone (só dígitos) - ver definir_contatos_srm()
+
+
+def definir_contatos_srm(srm, waybills, log=print, limite_novos=800):
+    """Telefone do destinatário direto do SRM - mesmo mecanismo que a extensão Anjun Active (do TI)
+    automatiza clicando na tela (packageInfoLimit pra pegar o campo cifrado, viewPlaintext pra decifrar),
+    só que sem navegador e batendo direto na API. Guarda num cache (persistido entre rodadas pelo
+    actions/cache) pra só buscar quem ainda não foi buscado - cada rodada só paga o custo dos novos."""
+    global CONTATOS_SRM
+    cache = _cache_ler("contatos") or {}
+    novos = [wb for wb in dict.fromkeys(w for w in waybills if w) if wb not in cache]
+    if novos:
+        alvo = novos[:limite_novos]
+        try:
+            achados = srm.telefones(alvo)
+            cache.update(achados)
+            _cache_salvar("contatos", cache)
+            log(f"   [MATRIZ] contatos SRM: {len(achados)}/{len(alvo)} novos (fila: {max(0, len(novos) - len(alvo))}) · cache total {len(cache)}")
+        except Exception as e:
+            log(f"   [MATRIZ] contatos SRM: erro buscando novos ({e})")
+    CONTATOS_SRM = cache
+
+
 def coletar(tipo, uf, df, log=print):
     """Calcula na hora (o df bruto não fica guardado). Erro aqui nunca derruba a rodada."""
     try:
@@ -206,10 +229,11 @@ def planilhas_das_bases(svc, pasta):
             return links, id_dados
 
 
-def enviar_dados_bases(svc, file_id, S, B, acareacoes=None):
+def enviar_dados_bases(svc, file_id, S, B, acareacoes=None, contatos=None):
     import gzip
     from googleapiclient.http import MediaIoBaseUpload
-    dados = gzip.compress(pickle.dumps({"S": S, "B": B, "ACAREACOES": acareacoes or [], "versao": 2}, protocol=5), compresslevel=6)
+    dados = gzip.compress(pickle.dumps({"S": S, "B": B, "ACAREACOES": acareacoes or [], "CONTATOS": contatos or {},
+                                        "versao": 3}, protocol=5), compresslevel=6)
     media = MediaIoBaseUpload(io.BytesIO(dados), mimetype="application/octet-stream", resumable=True)
     svc.files().update(fileId=file_id, media_body=media, supportsAllDrives=True).execute()
 
@@ -300,7 +324,7 @@ def atualizar_grupos(svc, pasta, enviar, grupos, bases, conhecidas=(), log=print
     log(f"   [MATRIZ] {len(novas)} base(s) nova(s) na planilha {NOME_GRUPOS}")
 
 
-def publicar(svc, sessao, pasta, enviar, completo, log=print):
+def publicar(svc, sessao, pasta, enviar, completo, log=print, srm=None):
     """
     completo = a rodada baixou SLA e Backlog de todos os estados.
     Rodada só de Backlog: usa o SLA guardado da rodada das 04h.
@@ -332,6 +356,12 @@ def publicar(svc, sessao, pasta, enviar, completo, log=print):
     else:
         log(f"   [MATRIZ] planilha '{NOME_GRUPOS}' não existe ainda - mensagens sem grupo")
 
+    if srm is not None:
+        try:
+            definir_contatos_srm(srm, B["lista"]["Waybill"].tolist(), log)
+        except Exception as e:
+            log(f"   [MATRIZ] contatos SRM: não buscados ({e})")
+
     # planilhas das bases (criadas pela Gisele com o CriarPlanilhasBases.gs): links + dados para o robô público
     links, id_dados = {}, None
     try:
@@ -355,7 +385,7 @@ def publicar(svc, sessao, pasta, enviar, completo, log=print):
 
     if id_dados:   # SLA + Backlog de todas as bases, compactado, para o robô público gravar as 95 planilhas
         try:
-            enviar_dados_bases(svc, id_dados, S, B, ACAREACOES)
+            enviar_dados_bases(svc, id_dados, S, B, ACAREACOES, CONTATOS_SRM)
             log("   [MATRIZ] dados das bases enviados")
         except Exception as e:
             log(f"   [MATRIZ] dados das bases não enviados ({e})")

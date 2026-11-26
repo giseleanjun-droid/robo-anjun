@@ -206,6 +206,45 @@ class SRM:
             pag += 1
         return [r for r in out if not r.get("closedLoopTime")]
 
+    def telefones(self, waybills, workers=10):
+        """Telefone do destinatário de uma lista de waybills, direto da API (sem clicar na tela):
+        1) /admin/package/packageInfoLimit por waybill -> campo 'receiveMobile' vem cifrado
+        2) /user/sensitive/viewPlaintext decifra todos de uma vez (lotes de 200)
+        Devolve {waybill: telefone (só dígitos)}. Waybill sem telefone/erro isolado é só ignorado."""
+        import concurrent.futures
+
+        def um(wb):
+            try:
+                info = self._post("/admin/package/packageInfoLimit", {"waybillNumber": wb}, timeout=30)
+                return wb, (info or {}).get("receiveMobile")
+            except SessaoExpirada:
+                raise
+            except (ErroSRM, requests.RequestException):
+                return wb, None
+
+        cifrados = {}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+            for wb, cif in ex.map(um, waybills):
+                if cif:
+                    cifrados[wb] = cif
+
+        out = {}
+        itens = list(cifrados.items())
+        for i in range(0, len(itens), 200):
+            lote = itens[i:i + 200]
+            campos = {f"f{j}": cif for j, (_, cif) in enumerate(lote)}
+            try:
+                dados = self._post("/user/sensitive/viewPlaintext", {"data": campos}, timeout=60) or {}
+            except (ErroSRM, requests.RequestException):
+                continue
+            for j, (wb, _) in enumerate(lote):
+                tel = dados.get(f"f{j}")
+                if tel:
+                    digitos = "".join(ch for ch in tel if ch.isdigit())
+                    if digitos:
+                        out[wb] = digitos
+        return out
+
     def _baixar(self, url, destino):
         destino = Path(destino)
         destino.parent.mkdir(parents=True, exist_ok=True)
