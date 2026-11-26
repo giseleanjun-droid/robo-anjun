@@ -283,6 +283,10 @@ def montar_extra(S, B, hist):
                      + [c for c in ("bl_vencidos", "bl_valor", "tiktok_aberto") if hist is not None and c in hist.columns]),
         "perdas": _tab(B.get("perdas"), ["uf", "base", "waybill", "emb", "motorista", "cidade", "valor", "motivo", "dias", "dia"], {"valor": 2}),
         "npb": _tab(B.get("nao_pertence"), ["uf", "base", "cidade", "cep", "base_malha", "diag", "waybill", "dia"]),
+        # pacotes que ainda não chegaram em nenhuma base (parados no hub) - não entram no Backlog por base
+        # porque não têm base ainda; a base de destino não dá pra saber só com o SRM (pedido da Gisele:
+        # próximo passo é o Painel HUB resolver via Express e completar essa coluna).
+        "preso_hub": _tab(B.get("preso_hub"), ["uf", "hub", "waybill", "cidade", "valor", "dias_parado"], {"valor": 2}),
     }
 
 
