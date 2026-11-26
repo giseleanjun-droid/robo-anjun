@@ -173,6 +173,39 @@ class SRM:
                 return True
         raise ErroSRM(f"tempo limite de {timeout_min} min esperando a exportacao")
 
+    def perdas(self, inicio, fim):
+        """Controle de Perdas de VERDADE (não inferido do export): /admin/lmLossResponsibility/pm/page.
+        'inicio'/'fim' em "YYYY-MM-DD". Devolve a lista de registros (cada um com waybillNumber,
+        preFineAmount, responsibilityTime, responsibilityTypeName, siteName...)."""
+        params = {"waybillNumberList": [], "scanOrderNumberList": [], "responsibilityTypeList": [],
+                  "responsibilityStartTime": f"{inicio} 00:00:00", "responsibilityEndTime": f"{fim} 23:59:59",
+                  "delivererId": None, "isTest": 1}
+        out, pag = [], 1
+        while True:
+            dados = self._post("/admin/lmLossResponsibility/pm/page", {"pageNumber": pag, "pageSize": 1000, "params": params}) or {}
+            recs = dados.get("records") or []
+            out += recs
+            if len(recs) < 1000:
+                return out
+            pag += 1
+
+    def acareacoes(self, inicio, fim):
+        """Tratamento de Acareação (Fake delivery / Reclamação Comercial / Reclame Aqui), filtrado pela data
+        de vencimento (abortTime) - /admin/complaintWorkOrder/getPage. 'inicio'/'fim' em "YYYY-MM-DD".
+        Só devolve os casos ainda ABERTOS (closedLoopTime vazio - a base ainda precisa validar)."""
+        params = {"testData": 1, "registerTime": None, "registerTimeEnd": None, "newReplyTime": None, "newReplyTimeEnd": None,
+                  "abortTime": f"{inicio} 00:00:00", "abortTimeEnd": f"{fim} 23:59:59",
+                  "delivererReplyTimeStart": None, "delivererReplyTimeEnd": None, "waybillNumberList": [], "scanNumberList": []}
+        out, pag = [], 1
+        while True:
+            dados = self._post("/admin/complaintWorkOrder/getPage", {"pageNumber": pag, "pageSize": 1000, "params": params}) or {}
+            recs = dados.get("records") or []
+            out += recs
+            if len(recs) < 1000:
+                break
+            pag += 1
+        return [r for r in out if not r.get("closedLoopTime")]
+
     def _baixar(self, url, destino):
         destino = Path(destino)
         destino.parent.mkdir(parents=True, exist_ok=True)

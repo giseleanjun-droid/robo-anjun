@@ -39,13 +39,44 @@ CACHE_DIR = Path(os.environ.get("MATRIZ_CACHE", AQUI / "_cache_matriz"))
 PLANILHA_MIME = "application/vnd.google-apps.spreadsheet"
 
 _RES = {"SLA": [], "BACKLOG": []}
+PERDAS_REAIS = {}   # waybill -> {"valor","data","tipo"} - ver definir_perdas_reais()
+ACAREACOES = []      # registros abertos do Tratamento de Acareação - ver definir_acareacoes()
+
+
+def definir_perdas_reais(srm, inicio, fim, log=print):
+    """Busca o Controle de Perdas de verdade no SRM (não inferido do export) e guarda para
+    calcular_backlog usar via coletar(). 'inicio'/'fim' em "YYYY-MM-DD"."""
+    global PERDAS_REAIS
+    try:
+        recs = srm.perdas(inicio, fim)
+        PERDAS_REAIS = {r["waybillNumber"]: {
+            "valor": r.get("preFineAmount"), "data": r.get("responsibilityTime"), "tipo": r.get("responsibilityTypeName"),
+        } for r in recs if r.get("waybillNumber")}
+        log(f"   [MATRIZ] Controle de Perdas (SRM): {len(PERDAS_REAIS)} registros ({inicio} a {fim})")
+    except Exception as e:
+        PERDAS_REAIS = {}
+        log(f"   [MATRIZ] Controle de Perdas (SRM): não lido ({e})")
+
+
+def definir_acareacoes(srm, inicio, fim, log=print):
+    """Busca os casos ABERTOS do Tratamento de Acareação (Fake delivery/Reclamação Comercial/Reclame Aqui)
+    para a aba de cada base. 'inicio'/'fim' em "YYYY-MM-DD"."""
+    global ACAREACOES
+    try:
+        ACAREACOES = srm.acareacoes(inicio, fim)
+        log(f"   [MATRIZ] Acareação (SRM): {len(ACAREACOES)} casos abertos ({inicio} a {fim})")
+    except Exception as e:
+        ACAREACOES = []
+        log(f"   [MATRIZ] Acareação (SRM): não lida ({e})")
 
 
 def coletar(tipo, uf, df, log=print):
     """Calcula na hora (o df bruto não fica guardado). Erro aqui nunca derruba a rodada."""
     try:
-        f = motor.calcular_sla if tipo == "SLA" else motor.calcular_backlog
-        _RES[tipo].append(f(df))
+        if tipo == "SLA":
+            _RES[tipo].append(motor.calcular_sla(df))
+        else:
+            _RES[tipo].append(motor.calcular_backlog(df, perdas_reais=PERDAS_REAIS))
     except Exception as e:
         log(f"   [MATRIZ] {tipo} {uf}: não calculado ({e})")
 
@@ -175,10 +206,10 @@ def planilhas_das_bases(svc, pasta):
             return links, id_dados
 
 
-def enviar_dados_bases(svc, file_id, S, B):
+def enviar_dados_bases(svc, file_id, S, B, acareacoes=None):
     import gzip
     from googleapiclient.http import MediaIoBaseUpload
-    dados = gzip.compress(pickle.dumps({"S": S, "B": B, "versao": 1}, protocol=5), compresslevel=6)
+    dados = gzip.compress(pickle.dumps({"S": S, "B": B, "ACAREACOES": acareacoes or [], "versao": 2}, protocol=5), compresslevel=6)
     media = MediaIoBaseUpload(io.BytesIO(dados), mimetype="application/octet-stream", resumable=True)
     svc.files().update(fileId=file_id, media_body=media, supportsAllDrives=True).execute()
 
@@ -324,7 +355,7 @@ def publicar(svc, sessao, pasta, enviar, completo, log=print):
 
     if id_dados:   # SLA + Backlog de todas as bases, compactado, para o robô público gravar as 95 planilhas
         try:
-            enviar_dados_bases(svc, id_dados, S, B)
+            enviar_dados_bases(svc, id_dados, S, B, ACAREACOES)
             log("   [MATRIZ] dados das bases enviados")
         except Exception as e:
             log(f"   [MATRIZ] dados das bases não enviados ({e})")

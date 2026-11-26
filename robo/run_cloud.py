@@ -83,6 +83,19 @@ def mes_atual():
     return inicio.isoformat(), (prox - dt.timedelta(days=1)).isoformat()
 
 
+def janela_perdas():
+    """Mes passado inteiro + mes atual ate o fim (o Controle de Perdas, diferente do Backlog, pode olhar
+    pacotes que ainda nao fecharam o mes)."""
+    ini_atual, fim_atual = mes_atual()
+    ini_passado = (dt.date.fromisoformat(ini_atual) - dt.timedelta(days=1)).replace(day=1)
+    return ini_passado.isoformat(), fim_atual
+
+
+# Tratamento de Acareação: vencimento (abortTime) pode estar bem no futuro - olha ate o fim do ano para nao
+# perder nenhum caso aberto. Atualizar a data a cada virada de ano.
+FIM_ACAREACAO = "2026-12-31"
+
+
 def periodos_backlog():
     """Mes passado completo + mes atual ate ontem (nunca mistura meses)."""
     hoje = dt.date.today()
@@ -226,6 +239,14 @@ def main():
                        f"Faltam {h:.0f} horas. Depois disso o robo para e o WhatsApp nao sai.\n\n" + vigia_srm.COMO_RENOVAR)
     except Exception as e:
         log(f"(nao consegui ler a validade da sessao: {e})")
+
+    if matriz_nuvem and "BACKLOG" in TIPOS:
+        try:
+            ini_p, fim_p = janela_perdas()
+            matriz_nuvem.definir_perdas_reais(srm, ini_p, fim_p, log)
+            matriz_nuvem.definir_acareacoes(srm, ini_p, FIM_ACAREACAO, log)
+        except Exception as e:
+            log(f"   [MATRIZ] Perdas/Acareação (SRM) não lidas ({e})")
 
     falhas, geral = [], None
     ufs = [u for u in TODOS if u in ESTADOS] + [u for u in ESTADOS if u not in TODOS]
