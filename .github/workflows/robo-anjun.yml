@@ -26,6 +26,7 @@ jobs:
       TIPOS: ${{ github.event.inputs.tipos || 'SLA BACKLOG' }}
       SRM_SESSAO: /tmp/segredos/SRM.json
       DRIVE_TOKEN: /tmp/segredos/token_drive.json
+      MANAGE_SESSAO: /tmp/segredos/MANAGE.json
       MATRIZ_CACHE: ${{ github.workspace }}/robo/_cache_matriz
       ALERTA_REMETENTE: ${{ secrets.ALERTA_REMETENTE }}
       ALERTA_SENHA: ${{ secrets.ALERTA_SENHA }}
@@ -45,13 +46,16 @@ jobs:
         env:
           SRM_JSON: ${{ secrets.SRM_JSON }}
           DRIVE_TOKEN_JSON: ${{ secrets.DRIVE_TOKEN_JSON }}
+          MANAGE_JSON: ${{ secrets.MANAGE_JSON }}
         run: |
           mkdir -p /tmp/segredos
           printf '%s' "$SRM_JSON" > /tmp/segredos/SRM.json
           printf '%s' "$DRIVE_TOKEN_JSON" > /tmp/segredos/token_drive.json
+          printf '%s' "$MANAGE_JSON" > /tmp/segredos/MANAGE.json
           chmod 600 /tmp/segredos/*
           test -s /tmp/segredos/SRM.json || { echo "Segredo SRM_JSON vazio"; exit 1; }
           test -s /tmp/segredos/token_drive.json || { echo "Segredo DRIVE_TOKEN_JSON vazio"; exit 1; }
+          test -s /tmp/segredos/MANAGE.json || echo "Segredo MANAGE_JSON vazio (contatos do backlog ficam so pelo SRM, mais lento)"
 
       # SLA das 04h guardado para as rodadas so de Backlog (matriz SLA + BACKLOG)
       - name: Recuperar SLA guardado (matriz)

@@ -73,23 +73,36 @@ def definir_acareacoes(srm, inicio, fim, log=print):
 CONTATOS_SRM = {}   # waybill -> telefone (só dígitos) - ver definir_contatos_srm()
 
 
-def definir_contatos_srm(srm, waybills, log=print, limite_novos=800):
-    """Telefone do destinatário direto do SRM - mesmo mecanismo que a extensão Anjun Active (do TI)
-    automatiza clicando na tela (packageInfoLimit pra pegar o campo cifrado, viewPlaintext pra decifrar),
-    só que sem navegador e batendo direto na API. Guarda num cache (persistido entre rodadas pelo
-    actions/cache) pra só buscar quem ainda não foi buscado - cada rodada só paga o custo dos novos."""
+def definir_contatos_srm(srm, waybills, log=print, limite_novos=800, express=None):
+    """Telefone do destinatário direto da API - de preferência pelo Express (uma chamada só já traz
+    o cifrado de vários pedidos de uma vez; ver API/express_api.py), com o SRM como reserva
+    (packageInfoLimit, 1 chamada por waybill - mais lento e mais perto da trava) só quando a sessão
+    do Express ainda não estiver configurada ou falhar. Guarda num cache (persistido entre rodadas
+    pelo actions/cache) pra só buscar quem ainda não foi buscado - cada rodada só paga o custo dos novos."""
     global CONTATOS_SRM
     cache = _cache_ler("contatos") or {}
     novos = [wb for wb in dict.fromkeys(w for w in waybills if w) if wb not in cache]
     if novos:
         alvo = novos[:limite_novos]
-        try:
-            achados = srm.telefones(alvo)
+        achados = {}
+        if express is not None:
+            try:
+                achados = express.telefones(alvo)
+                log(f"   [MATRIZ] contatos (Express): {len(achados)}/{len(alvo)} novos")
+            except Exception as e:
+                log(f"   [MATRIZ] contatos Express: erro ({e}) - tentando SRM")
+        faltam = [wb for wb in alvo if wb not in achados]
+        if faltam and srm is not None:
+            try:
+                extra = srm.telefones(faltam)
+                achados.update(extra)
+                log(f"   [MATRIZ] contatos (SRM, reserva): {len(extra)}/{len(faltam)}")
+            except Exception as e:
+                log(f"   [MATRIZ] contatos SRM: erro buscando novos ({e})")
+        if achados:
             cache.update(achados)
             _cache_salvar("contatos", cache)
-            log(f"   [MATRIZ] contatos SRM: {len(achados)}/{len(alvo)} novos (fila: {max(0, len(novos) - len(alvo))}) · cache total {len(cache)}")
-        except Exception as e:
-            log(f"   [MATRIZ] contatos SRM: erro buscando novos ({e})")
+        log(f"   [MATRIZ] contatos: {len(achados)}/{len(alvo)} novos (fila: {max(0, len(novos) - len(alvo))}) · cache total {len(cache)}")
     CONTATOS_SRM = cache
 
 
@@ -330,7 +343,7 @@ def atualizar_grupos(svc, pasta, enviar, grupos, bases, conhecidas=(), log=print
     log(f"   [MATRIZ] {len(novas)} base(s) nova(s) na planilha {NOME_GRUPOS}")
 
 
-def publicar(svc, sessao, pasta, enviar, completo, log=print, srm=None):
+def publicar(svc, sessao, pasta, enviar, completo, log=print, srm=None, express=None):
     """
     completo = a rodada baixou SLA e Backlog de todos os estados.
     Rodada só de Backlog: usa o SLA guardado da rodada das 04h.
@@ -362,11 +375,11 @@ def publicar(svc, sessao, pasta, enviar, completo, log=print, srm=None):
     else:
         log(f"   [MATRIZ] planilha '{NOME_GRUPOS}' não existe ainda - mensagens sem grupo")
 
-    if srm is not None:
+    if srm is not None or express is not None:
         try:
-            definir_contatos_srm(srm, B["lista"]["Waybill"].tolist(), log)
+            definir_contatos_srm(srm, B["lista"]["Waybill"].tolist(), log, express=express)
         except Exception as e:
-            log(f"   [MATRIZ] contatos SRM: não buscados ({e})")
+            log(f"   [MATRIZ] contatos: não buscados ({e})")
 
     # planilhas das bases (criadas pela Gisele com o CriarPlanilhasBases.gs): links + dados para o robô público
     links, id_dados = {}, None

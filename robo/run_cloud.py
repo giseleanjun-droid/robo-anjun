@@ -37,6 +37,7 @@ sys.path.insert(0, str(BASE))
 
 from API.srm_api import (SRM, SessaoExpirada, ErroSRM, TEMPO_ESTIMADO_ENTREGA, TEMPO_ENTRADA_PONTO,
                          STATUS_BACKLOG, exportar_periodo)
+from API.express_api import Express, SessaoExpirada as SessaoExpiradaExpress
 from FUNCTIONS.enxugar import enxugar_bd
 from drive_api import atualizar_planilha
 import evolucao_mensal
@@ -240,6 +241,15 @@ def main():
     except Exception as e:
         log(f"(nao consegui ler a validade da sessao: {e})")
 
+    express = None   # Express: so pros telefones do backlog (ver API/express_api.py) - nao fatal
+    try:
+        express = Express(log=log)
+        log("Sessao Express: ativa")
+    except SessaoExpiradaExpress as e:
+        log(f"Sessao Express: nao configurada ou caida ({e}) - contatos ficam so pelo SRM (mais lento)")
+    except Exception as e:
+        log(f"Sessao Express: erro ao abrir ({e}) - contatos ficam so pelo SRM (mais lento)")
+
     if matriz_nuvem and "BACKLOG" in TIPOS:
         try:
             ini_p, fim_p = janela_perdas()
@@ -305,7 +315,7 @@ def main():
             from google.auth.transport.requests import AuthorizedSession
             svc = drive_api._svc()
             matriz_nuvem.publicar(svc, AuthorizedSession(svc._http.credentials), PASTA_SLA, atualizar_planilha,
-                                  completo=("SLA" in TIPOS and "BACKLOG" in TIPOS), log=log, srm=srm)
+                                  completo=("SLA" in TIPOS and "BACKLOG" in TIPOS), log=log, srm=srm, express=express)
         except Exception as e:
             log(f"[ERRO] MATRIZ: {e}")
             falhas.append("MATRIZ")
