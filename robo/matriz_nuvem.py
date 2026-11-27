@@ -282,7 +282,7 @@ def montar_extra(S, B, hist):
         "sla_ref": f"{S['hoje']:%d/%m %H:%M}", "bl_ref": f"{B['hoje']:%d/%m %H:%M}",
         "mes": f"{S['hoje']:%Y-%m}", "min_rota": motor.MIN_ROTA, "hora_corte": motor.HORA_CORTE,
         "bases": _tab(S["bases"], ["uf", "base", "dem_mes", "suc_mes", "demb_mes", "sucb_mes", "demm_mes", "sucm_mes", "justm_mes",
-                                   "dem_ontem", "suc_ontem", "dem_apos9", "falha_apos9", "atrasado", "hoje", "amanha", "semana",
+                                   "dem_ontem", "suc_ontem", "demb_ontem", "sucb_ontem", "dem_apos9", "falha_apos9", "atrasado", "hoje", "amanha", "semana",
                                    "backlog", "na_base", "em_rota", "extravio"]),
         "prod": _tab(S.get("prod"), ["uf", "base", "entregas_dia", "motoristas_dia", "por_motorista", "dias"], {"entregas_dia": 1, "motoristas_dia": 1, "por_motorista": 1}),
         "bl": _tab(B["bases"], ["uf", "base", "total", "valor", "vencidos", "vence_hoje", "extravio", "perdas", "valor_perdas",
