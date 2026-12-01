@@ -37,7 +37,7 @@ def tend_pct(atual, antes):
 
 def tend_qtd(atual, antes, txt_unid=""):
     """Backlog / atrasados / perdas: subir é ruim."""
-    if _vazio(antes):
+    if _vazio(antes) or _vazio(atual):
         return ""
     d = int(atual) - int(antes)
     if d == 0:

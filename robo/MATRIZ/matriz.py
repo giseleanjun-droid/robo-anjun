@@ -209,6 +209,8 @@ def aba_sla_diario(wb, S, carimbo):
     for c in {x for _, a, b in nomes for x in (a, b)} | {b for _, b in cont}:
         if c not in d.columns:
             d[c] = 0
+    # estado sem algum indicador num dia (ex.: 1º dia do mês) deixa NaN na junção dos estados -> 0
+    d = d.fillna({c: 0 for c in d.columns if c not in ("base", "uf", "dia")})
     uf = S["bases"].set_index("base")["uf"]
     for base, g in d.groupby("base"):
         g = g.set_index("dia")
