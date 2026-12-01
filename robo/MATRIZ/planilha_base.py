@@ -126,7 +126,7 @@ def aba_sla_resultados(wb, base, S, carimbo):
     # dia a dia
     d = S["diario"]
     d = d[d["base"] == base].set_index("dia")
-    dias = list(range(1, S["hoje"].day + 1))
+    dias = list(range(1, S.get("ref", S["hoje"]).day + 1))
     g = lambda c, x: (d.at[x, c] if (x in d.index and c in d.columns) else 0)
     def taxa(a, b, x):
         return (g(a, x) / g(b, x)) if g(b, x) else None
@@ -145,7 +145,7 @@ def aba_sla_resultados(wb, base, S, carimbo):
         else:
             linhas.append([rot] + [g(c, x) or None for x in dias])
     ini = lin + 2
-    cab = ["DIA A DIA (Meta 98%)"] + [f"{x:02d}/{S['hoje'].month:02d}" for x in dias]
+    cab = ["DIA A DIA (Meta 98%)"] + [f"{x:02d}/{S.get('ref', S['hoje']).month:02d}" for x in dias]
     lin = _bloco(ws, lin, "Dia a dia performance SLA 🚀", cab, linhas)
     for i in range(ini, ini + n_pct):
         for j in range(2, len(dias) + 2):

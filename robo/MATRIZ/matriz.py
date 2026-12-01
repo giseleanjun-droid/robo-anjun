@@ -194,7 +194,7 @@ def aba_sla_bases(wb, S, carimbo):
 
 def aba_sla_diario(wb, S, carimbo):
     ws = wb.create_sheet("📅 SLA DIA A DIA")
-    hoje = S["hoje"]
+    hoje = S.get("ref", S["hoje"])   # dia 1: mostra o mês que fechou
     _titulo(ws, f"📅 DIA A DIA — performance SLA {hoje:%m/%Y} (Meta 98%)", carimbo)
     d = S["diario"].copy()
     if d.empty:
@@ -293,7 +293,7 @@ def aba_entradas(wb, S, carimbo):
     ws2 = wb.create_sheet(f"🚚 ENTRADA DIA A DIA")
     _titulo(ws2, f"🚚 % DOS PACOTES QUE ENTRARAM A PARTIR DAS {corte}, DIA A DIA (e a hora da 1ª entrada)", carimbo)
     g = e.groupby(["uf", "base", "dia"]).agg(rec=("recebidos", "sum"), apos=("apos_corte", "sum"), prim=("primeira", "min")).reset_index()
-    dias = list(range(1, hoje.day))
+    dias = list(range(1, hoje.day)) if hoje.day > 1 else list(range(1, S.get("ref", hoje).day + 1))
     linhas = []
     for (uf, base), x in g.groupby(["uf", "base"]):
         x = x.set_index("dia")
@@ -301,7 +301,7 @@ def aba_entradas(wb, S, carimbo):
         linhas.append([uf, base, f"% após {corte}", tot] +
                       [(x.at[d, "apos"] / x.at[d, "rec"]) if d in x.index and x.at[d, "rec"] else None for d in dias])
         linhas.append([uf, base, "1ª entrada (hora)", None] + [(x.at[d, "prim"] / 24) if d in x.index else None for d in dias])
-    cols = ["UF", "BASE", "INDICADOR", "MÊS"] + [f"{d:02d}/{hoje.month:02d}" for d in dias]
+    cols = ["UF", "BASE", "INDICADOR", "MÊS"] + [f"{d:02d}/{S.get('ref', hoje).month:02d}" for d in dias]
     o2 = pd.DataFrame(linhas, columns=cols)
     _escrever(ws2, o2, cor="B45F06", larguras={"INDICADOR": 18, **{c: 7 for c in cols[4:]}})
     for i, r in enumerate(linhas, 3):

@@ -173,7 +173,12 @@ def sla(srm, grupo):
     rotulo = "+".join(grupo)
     limpar_temp("SLA")
     ini, fim = mes_atual()
-    arquivos = exportar_periodo(srm, grupo, ini, fim, TEMPO_ESTIMADO_ENTREGA, TEMP, "SLA")
+    arquivos = []
+    if hoje_rodada().day == 1:   # dia 1: traz também o mês que fechou (ontem e o "mês" das mensagens são dele)
+        fim_ant = dt.date.fromisoformat(ini) - dt.timedelta(days=1)
+        arquivos += exportar_periodo(srm, grupo, fim_ant.replace(day=1).isoformat(), fim_ant.isoformat(),
+                                     TEMPO_ESTIMADO_ENTREGA, TEMP, "SLA_ANT")
+    arquivos += exportar_periodo(srm, grupo, ini, fim, TEMPO_ESTIMADO_ENTREGA, TEMP, "SLA")
     if not arquivos:
         log(f"SLA {rotulo}: sem dados no periodo - planilhas mantidas como estavam")
         return

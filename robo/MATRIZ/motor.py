@@ -353,7 +353,9 @@ def calcular_sla(df, hoje=None):
     """
     hoje = hoje or agora()
     ontem = (hoje - dt.timedelta(days=1)).date()
-    ano, mes, dia_hoje = hoje.year, hoje.month, hoje.day
+    # 01/12: no dia 1 o "mês" ainda é o que acabou de fechar (senão ontem some e o mês vira só o dia 1 em andamento)
+    ref = hoje if hoje.day > 1 else hoje - dt.timedelta(days=1)
+    ano, mes, dia_hoje = ref.year, ref.month, ref.day
     t = _comum(df, hoje)
 
     entregue = t["status_n"].str.contains("ENTREGUE|ASSINADO", regex=True)
@@ -525,7 +527,7 @@ def calcular_sla(df, hoje=None):
     reinc = pd.concat(partes_r, ignore_index=True) if partes_r else pd.DataFrame(columns=["uf", "base", "tipo", "nome", "dias", "pacotes"])
     return {"bases": bases, "emb_base": emb_base, "emb_uf": emb_uf, "diario": diario, "entradas": entradas,
             "dist_vol": dist_vol, "prod": prod, "reinc": reinc,
-            "motoristas": motoristas, "cidades": cidades, "lista": lista, "tiktok": tiktok, "hoje": hoje,
+            "motoristas": motoristas, "cidades": cidades, "lista": lista, "tiktok": tiktok, "hoje": hoje, "ref": ref,
             "linhas_bd": len(df)}
 
 
