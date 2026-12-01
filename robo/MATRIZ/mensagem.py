@@ -59,13 +59,17 @@ def montar(base, data_txt, ontem_txt, s, se, b, ant, tiktok, ofensores, link):
         m += f"🔗 *Sua planilha SLA + Backlog:*\n{link}\n_(se pedir acesso, clique em \"Solicitar acesso\")_\n\n"
     m += f"⬇️ *RESUMO DE ONTEM ({ontem_txt}) E PENDÊNCIAS DE HOJE*\n\n"
 
+    # dia 1: o acumulado é do mês que fechou (cada mês com o seu resultado; o dia 1 entra no mês novo)
+    rot_mes = "Mês (MTD)" if not str(data_txt).startswith("01/") else \
+        ["", "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro",
+         "Novembro", "Dezembro"][int(str(ontem_txt)[3:5])] + " (fechado)"
     if s:
         m += "📊 *PERFORMANCE SLA ANJUN*\n"
         m += f"✅ Ontem ({ontem_txt}): *{pct(s['sla_a_ontem'])}*{tend_pct(s['sla_a_ontem'], ant.get('sla_a_ontem'))}\n"
-        m += f"🏆 Mês (MTD): *{pct(s['sla_a_mes'])}*\n\n"
+        m += f"🏆 {rot_mes}: *{pct(s['sla_a_mes'])}*\n\n"
         m += "📈 *PERFORMANCE SLA BASE*\n"
         m += f"✅ Ontem ({ontem_txt}): *{pct(s['sla_b_ontem'])}*{tend_pct(s['sla_b_ontem'], ant.get('sla_b_ontem'))}\n"
-        m += f"🏆 Mês (MTD): *{pct(s['sla_b_mes'])}*\n\n"
+        m += f"🏆 {rot_mes}: *{pct(s['sla_b_mes'])}*\n\n"
         m += "📦 *PRAZO DOS PACOTES (SLA)*\n"
         m += f"🔴 Atrasados: *{_br(s['atrasado'])}* (Foco Total!){tend_qtd(s['atrasado'], ant.get('atrasado'))}\n"
         m += f"🟡 Vence Hoje: *{_br(s['hoje'])}*\n"
