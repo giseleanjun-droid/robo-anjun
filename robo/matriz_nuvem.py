@@ -320,7 +320,24 @@ def montar_extra(S, B, hist):
         # porque não têm base ainda; a base de destino não dá pra saber só com o SRM (pedido da Gisele:
         # próximo passo é o Painel HUB resolver via Express e completar essa coluna).
         "preso_hub": _tab(B.get("preso_hub"), ["uf", "hub", "waybill", "cidade", "valor", "dias_parado"], {"valor": 2}),
+        # Painel da Base (Central): motoristas com pacotes em mãos (em rota) e pacotes perto de virar perda
+        "ofens": _tab(B.get("ofensores"), ["uf", "base", "motorista", "qtd", "valor"], {"valor": 2}),
+        "quase_perda": _tab(_quase_perda(B), ["uf", "base", "qtd", "valor"], {"valor": 2}),
     }
+
+
+def _quase_perda(B, de=10, ate=19):
+    """Backlog vencido há 10-19 dias (vira perda com 20 dias vencido), por base."""
+    try:
+        l = B.get("lista")
+        if l is None or not len(l):
+            return pd.DataFrame(columns=["uf", "base", "qtd", "valor"])
+        venc = (pd.Timestamp(B["hoje"]).normalize() - pd.to_datetime(l["SLA Anjun"], errors="coerce").dt.normalize()).dt.days
+        x = l[(venc >= de) & (venc <= ate)]
+        return (x.groupby(["UF", "BASE"]).agg(qtd=("Waybill", "size"), valor=("Valor", "sum")).reset_index()
+                .rename(columns={"UF": "uf", "BASE": "base"}))
+    except Exception:
+        return pd.DataFrame(columns=["uf", "base", "qtd", "valor"])
 
 
 def enviar_extra(svc, pasta, extra, log=print):
