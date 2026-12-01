@@ -8,6 +8,8 @@
 //                             (SLA de hoje, atrasados e backlog em aberto: quanto subiu/caiu desde a rodada anterior e desde 04h17)
 //   depois de cada rodada ... grava as planilhas das bases (SLA + BACKLOG)
 //   21h todo dia ............ vigia da sessao do SRM (so manda e-mail se a sessao caiu ou vence em 48h)
+//   08h20 e 20h20 ........... aviso no WhatsApp (grupo de teste) quando o login do SRM ou do Express vence em 48h
+//   dia 1o as 11h02 ......... fechamento do mes passado: mensagem + PDF no grupo de cada base
 //   a cada 30 min ........... pre-alerta de carga do GO-74 (robo do WhatsApp)
 // Horarios "quebrados" (04h17 em vez de 04h00) de proposito: na hora cheia o GitHub/SRM falham mais.
 //
@@ -29,6 +31,8 @@ const DESP_TZ = "America/Sao_Paulo";
 const DESP_RODADAS = [["04h17", "04:17"], ["14h18", "14:18"], ["19h11", "19:11"], ["23h23", "23:23"]];
 const DESP_JANELA_MIN = 40;      // se o Google atrasar, ainda dispara ate 40 min depois do horario
 const DESP_ESPERA_MAX_H = 5;     // desiste de esperar a rodada terminar depois de 5 h
+// horarios fixos que nao dependem de rodada: [chave, horario, so no dia 1o do mes?]
+const DESP_AVISOS = [["senhas-manha", "08:20", false], ["senhas-noite", "20:20", false], ["fechamento", "11:02", true]];
 
 function despertadorInstalar() {
   despertadorRemover();
@@ -72,6 +76,22 @@ function despertadorRelogio() {
         Logger.log("Rodada " + r[0] + " nao disparada: " + e.message);
       }
     });
+    // 1b) avisos de hora marcada (login a vencer, fechamento do mes)
+    DESP_AVISOS.forEach(function (a) {
+      const minA = Number(a[1].substring(0, 2)) * 60 + Number(a[1].substring(3, 5));
+      const chave = "A_" + dia + "_" + a[0];
+      if ((a[2] && dia.substring(8, 10) !== "01") || minAgora < minA || minAgora > minA + DESP_JANELA_MIN || p.getProperty(chave)) return;
+      p.setProperty(chave, "1");
+      try {
+        if (a[0] === "fechamento") {
+          const ant = new Date(Number(dia.substring(0, 4)), Number(dia.substring(5, 7)) - 2, 1);
+          const mes = ant.getFullYear() + "-" + String(ant.getMonth() + 1).padStart(2, "0");
+          despertadorDisparar_(null, null, "whatsapp.yml", DESP_REPO_WPP, { modo: "fechamento", turno: mes, automatico: "sim" });
+        } else {
+          despertadorDisparar_(null, null, "whatsapp.yml", DESP_REPO_WPP, { modo: "senhas", turno: dia + "-" + a[0], automatico: "sim" });
+        }
+      } catch (e) { p.deleteProperty(chave); Logger.log("Aviso " + a[0] + " nao disparado: " + e.message); }
+    });
     // 2) alguma rodada disparada terminou? -> planilhas das bases + evolucao no WhatsApp
     Object.keys(p.getProperties()).filter(function (k) { return k.indexOf("P_") === 0; }).forEach(function (k) {
       const pend = JSON.parse(p.getProperty(k));
@@ -91,7 +111,7 @@ function despertadorRelogio() {
     });
     // limpeza das marcas de dias antigos
     Object.keys(p.getProperties()).forEach(function (k) {
-      if (k.indexOf("R_") === 0 && k.substring(2, 12) < dia) p.deleteProperty(k);
+      if ((k.indexOf("R_") === 0 || k.indexOf("A_") === 0) && k.substring(2, 12) < dia) p.deleteProperty(k);
     });
   } finally {
     lock.releaseLock();

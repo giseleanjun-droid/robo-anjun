@@ -323,7 +323,18 @@ def montar_extra(S, B, hist):
         # Painel da Base (Central): motoristas com pacotes em mãos (em rota) e pacotes perto de virar perda
         "ofens": _tab(B.get("ofensores"), ["uf", "base", "motorista", "qtd", "valor"], {"valor": 2}),
         "quase_perda": _tab(_quase_perda(B), ["uf", "base", "qtd", "valor"], {"valor": 2}),
+        # quando vence o login do SRM (o robô do WhatsApp avisa a Gisele no grupo de teste 48 h antes)
+        "sessoes": _sessoes(),
     }
+
+
+def _sessoes():
+    try:
+        import vigia_srm
+        v = vigia_srm.validade()
+        return {"srm": v.strftime("%Y-%m-%d %H:%M") if v else None, "srm_ok": True}
+    except Exception:
+        return {"srm": None, "srm_ok": None}
 
 
 def _quase_perda(B, de=10, ate=19):
