@@ -32,6 +32,10 @@ CENTRO = Alignment(horizontal="center", vertical="center")
 
 COLS_HIST = ["data", "uf", "base", "sla_a_ontem", "sla_b_ontem", "sla_a_mes", "sla_b_mes", "atrasado", "hoje",
              "bl_total", "bl_valor", "bl_extravio", "bl_vencidos", "bl_perdas", "bl_valor_perdas", "tiktok_aberto"]
+# foto de cada rodada (04h17 / 14h18 / 19h11 / 23h23): base do "desde a rodada anterior / desde 04h" da evolução
+COLS_RODADAS = ["data", "hora", "rodada", "uf", "base", "sla_a_hoje", "sla_b_hoje", "dem_hoje", "suc_hoje",
+                "atrasado", "hoje", "bl_total", "bl_vencidos", "bl_vence_hoje"]
+RODADA_MANHA = "04h17"
 
 
 # ------------------------------------------------------------------ helpers de escrita
@@ -491,6 +495,23 @@ def aba_whatsapp(wb, msgs, carimbo):
     _semaforo_cols(ws, out, ["SLA ANJUN ONTEM", "SLA BASE ONTEM"])
 
 
+def aba_evolucao(wb, msgs, carimbo):
+    ws = wb.create_sheet("📈 EVOLUÇÃO")
+    _titulo(ws, "📈 EVOLUÇÃO DO DIA — o robô envia depois das rodadas das 14h18, 19h11 e 23h23", carimbo)
+    out = pd.DataFrame(msgs, columns=["UF", "BASE", "MENSAGEM (COPIAR)", "SLA ANJUN HOJE", "SLA BASE HOJE", "ATRASADOS", "BACKLOG"])
+    _escrever(ws, out, cor="2563EB", formatos={"SLA ANJUN HOJE": F_PCT, "SLA BASE HOJE": F_PCT}, larguras={"MENSAGEM (COPIAR)": 70})
+    j = list(out.columns).index("MENSAGEM (COPIAR)") + 1
+    for i in range(3, len(out) + 3):
+        ws.cell(i, j).alignment = Alignment(wrap_text=True, vertical="top")
+        ws.row_dimensions[i].height = 120
+
+
+def aba_rodadas(wb, rod):
+    ws = wb.create_sheet("_RODADAS")
+    _titulo(ws, "_RODADAS — foto de cada rodada (usada na evolução do dia). Não editar.")
+    _escrever(ws, rod[COLS_RODADAS], formatos={"sla_a_hoje": F_PCT, "sla_b_hoje": F_PCT})
+
+
 def aba_historico(wb, hist):
     ws = wb.create_sheet("_HISTORICO")
     _titulo(ws, "_HISTORICO — foto diária de cada base (usada no 'melhorou / piorou'). Não editar.")
@@ -515,6 +536,58 @@ def foto_do_dia(S, B):
                        "bl_vencidos": gb("vencidos"), "bl_perdas": gb("perdas"), "bl_valor_perdas": gb("valor_perdas"),
                        "tiktok_aberto": int(tk.get(x, 0))})
     return pd.DataFrame(linhas, columns=COLS_HIST)
+
+
+def foto_da_rodada(S, B, rodada):
+    hoje = S["hoje"]
+    s = S["bases"].set_index("base")
+    b = B["bases"].set_index("base")
+    linhas = []
+    for x in sorted(set(s.index) | set(b.index)):
+        gs = lambda k: s.at[x, k] if (x in s.index and k in s.columns) else np.nan
+        gb = lambda k: b.at[x, k] if (x in b.index and k in b.columns) else np.nan
+        linhas.append({"data": hoje.date().isoformat(), "hora": f"{hoje:%H:%M}", "rodada": rodada, "uf": x[:2], "base": x,
+                       "sla_a_hoje": gs("sla_a_hoje"), "sla_b_hoje": gs("sla_b_hoje"), "dem_hoje": gs("dem_hoje"),
+                       "suc_hoje": gs("suc_hoje"), "atrasado": gs("atrasado"), "hoje": gs("hoje"),
+                       "bl_total": gb("total"), "bl_vencidos": gb("vencidos"), "bl_vence_hoje": gb("vence_hoje")})
+    return pd.DataFrame(linhas, columns=COLS_RODADAS)
+
+
+def juntar_rodadas(antigo, foto, dias=4):
+    """Troca a foto desta rodada (mesmo dia e rodada) e guarda os últimos dias."""
+    if antigo is None or antigo.empty:
+        return foto
+    d, r = foto["data"].iloc[0], foto["rodada"].iloc[0]
+    antigo = antigo[~((antigo["data"].astype(str) == d) & (antigo["rodada"].astype(str) == r))]
+    h = pd.concat([antigo, foto], ignore_index=True)
+    corte = (pd.Timestamp(d) - pd.Timedelta(days=dias)).date().isoformat()
+    return h[h["data"].astype(str) >= corte].sort_values(["data", "hora", "base"]).reset_index(drop=True)
+
+
+def montar_evolucao(S, B, rod, rodada, links=None):
+    """Mensagem curta por base: SLA de hoje, atrasados e backlog em aberto, comparando com a rodada anterior e a da manhã."""
+    hoje = S["hoje"]
+    data, hora = hoje.date().isoformat(), f"{hoje:%H:%M}"
+    dia = rod[rod["data"].astype(str) == data] if rod is not None and len(rod) else pd.DataFrame(columns=COLS_RODADAS)
+    antes = dia[dia["hora"].astype(str) < hora].sort_values("hora")
+    ant_rot = antes["rodada"].iloc[-1] if len(antes) else None
+    ant = antes[antes["rodada"] == ant_rot].set_index("base") if ant_rot else pd.DataFrame()
+    # "desde 04h17" só quando a rodada anterior não é a própria 04h17 (senão a comparação sairia repetida)
+    tem_manha = RODADA_MANHA in set(dia["rodada"]) and rodada != RODADA_MANHA and ant_rot != RODADA_MANHA
+    man = dia[dia["rodada"] == RODADA_MANHA].set_index("base") if tem_manha else pd.DataFrame()
+    sb, bb = S["bases"].set_index("base"), B["bases"].set_index("base")
+    links = links or {}
+    msgs = []
+    for base in sorted(set(sb.index) | set(bb.index)):
+        s = sb.loc[base].to_dict() if base in sb.index else None
+        b = bb.loc[base].to_dict() if base in bb.index else None
+        a = ant.loc[base].to_dict() if base in ant.index else {}
+        m = man.loc[base].to_dict() if base in man.index else {}
+        txt = mensagem.montar_evolucao(base, f"{hoje:%d/%m}", rodada, s, b, a, ant_rot if a else None,
+                                       m, RODADA_MANHA if m else None, links.get(base))
+        msgs.append([base[:2], base, txt, (s or {}).get("sla_a_hoje"), (s or {}).get("sla_b_hoje"),
+                     (s or {}).get("atrasado"), (b or {}).get("total")])
+    return msgs
 
 
 def juntar_historico(antigo, foto, dias=62):
@@ -557,10 +630,15 @@ def montar_mensagens(S, B, hist, grupos=None, links=None):
     return msgs
 
 
-def gerar(S, B, destino, hist_antigo=None, grupos=None, links=None, tirar_foto=True):
+def gerar(S, B, destino, hist_antigo=None, grupos=None, links=None, tirar_foto=True, rodadas_antigas=None, rodada=""):
     """S/B = resultados de motor.calcular_sla / calcular_backlog (todos os estados juntos).
-    tirar_foto=False (rodadas só de Backlog): o histórico fica como estava."""
+    tirar_foto=False (rodadas da tarde/noite ou só de Backlog): o histórico diário fica como estava.
+    rodada = 04h17 / 14h18 / 19h11 / 23h23 (vazio = rodada manual: usa a hora)."""
     carimbo = f"SLA: {S['hoje']:%d/%m %H:%M} · Backlog: {B['hoje']:%d/%m %H:%M}"
+    rodada = rodada or f"{S['hoje']:%Hh%M}"
+    rod = juntar_rodadas(rodadas_antigas, foto_da_rodada(S, B, rodada))
+    evol = montar_evolucao(S, B, rod, rodada, links)
+    carimbo_evol = f"RODADA: {rodada} · {S['hoje']:%d/%m} · {carimbo}"
     if tirar_foto or hist_antigo is None or hist_antigo.empty:
         hist = juntar_historico(hist_antigo, foto_do_dia(S, B))
     else:
@@ -569,6 +647,7 @@ def gerar(S, B, destino, hist_antigo=None, grupos=None, links=None, tirar_foto=T
     wb = Workbook()
     aba_resumo_estados(wb, S, B, carimbo)
     aba_whatsapp(wb, msgs, carimbo)
+    aba_evolucao(wb, evol, carimbo_evol)
     aba_sla_bases(wb, S, carimbo)
     aba_sla_diario(wb, S, carimbo)
     aba_entradas(wb, S, carimbo)
@@ -580,6 +659,7 @@ def gerar(S, B, destino, hist_antigo=None, grupos=None, links=None, tirar_foto=T
     aba_backlog(wb, B, carimbo)
     aba_perdas(wb, B, carimbo)
     aba_historico(wb, hist)
+    aba_rodadas(wb, rod)
     Path(destino).parent.mkdir(parents=True, exist_ok=True)
     wb.save(destino)
     return destino, msgs, hist

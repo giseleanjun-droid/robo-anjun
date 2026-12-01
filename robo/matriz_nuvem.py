@@ -189,6 +189,24 @@ def ler_historico(sessao, file_id, log=print):
         return None
 
 
+def ler_rodadas(sessao, file_id, log=print):
+    """Fotos de cada rodada (aba _RODADAS da matriz): base da comparação 'desde a rodada anterior / desde 04h'."""
+    try:
+        h = _ler_aba(sessao, file_id, "_RODADAS", "A2:Z")
+        h.columns = [str(c).strip() for c in h.columns]
+        if "rodada" not in h.columns:   # aba ainda não existe
+            return None
+        h = h[[c for c in matriz.COLS_RODADAS if c in h.columns]]
+        for c in h.columns:
+            if c not in ("data", "hora", "rodada", "uf", "base"):
+                h[c] = h[c].map(_num_br)
+        log(f"   [MATRIZ] fotos das rodadas lidas: {len(h)} linhas")
+        return h
+    except Exception as e:
+        log(f"   [MATRIZ] fotos das rodadas não lidas ({e})")
+        return None
+
+
 def ler_grupos(sessao, file_id, log=print):
     """{base: {'nome':..., 'link':...}} da planilha GRUPOS WHATSAPP (colunas BASE, GRUPO WHATSAPP, LINK DO GRUPO)."""
     try:
@@ -343,7 +361,7 @@ def atualizar_grupos(svc, pasta, enviar, grupos, bases, conhecidas=(), log=print
     log(f"   [MATRIZ] {len(novas)} base(s) nova(s) na planilha {NOME_GRUPOS}")
 
 
-def publicar(svc, sessao, pasta, enviar, completo, log=print, srm=None, express=None):
+def publicar(svc, sessao, pasta, enviar, completo, log=print, srm=None, express=None, rodada=""):
     """
     completo = a rodada baixou SLA e Backlog de todos os estados.
     Rodada só de Backlog: usa o SLA guardado da rodada das 04h.
@@ -368,6 +386,7 @@ def publicar(svc, sessao, pasta, enviar, completo, log=print, srm=None, express=
     if not id_matriz:
         raise RuntimeError(f"planilha '{NOME_MATRIZ}' não existe na pasta do SLA (crie uma vazia; o robô não cria arquivos)")
     hist = ler_historico(sessao, id_matriz, log)
+    rodadas = ler_rodadas(sessao, id_matriz, log)
     id_grupos = _achar(svc, pasta, NOME_GRUPOS)
     grupos = {}
     if id_grupos:
@@ -391,8 +410,10 @@ def publicar(svc, sessao, pasta, enviar, completo, log=print, srm=None, express=
 
     # só a rodada completa (04h) tira a foto do dia: o "melhorou/piorou" compara 04h com 04h
     tmp = Path(tempfile.gettempdir()) / "MATRIZ_SLA_BACKLOG.xlsx"
+    # foto do dia (o "melhorou/piorou" do boletim compara 04h com 04h): só na rodada da manhã ou numa rodada manual
+    foto_dia = completo and rodada in ("", matriz.RODADA_MANHA)
     _, msgs, hist_novo = matriz.gerar(S, B, tmp, hist_antigo=hist, grupos=grupos, links=links,
-                                      tirar_foto=completo)
+                                      tirar_foto=foto_dia, rodadas_antigas=rodadas, rodada=rodada)
     enviar(tmp, pasta, NOME_MATRIZ)
     tmp.unlink(missing_ok=True)
     log(f"   [MATRIZ] OK: {len(msgs)} bases, histórico {len(hist_novo)} linhas")

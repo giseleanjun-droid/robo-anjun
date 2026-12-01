@@ -77,8 +77,21 @@ def alerta(assunto, corpo):
         log(f"falha ao enviar alerta: {e}")
 
 
+# Rodada: 04h17 (manhã, tira a foto do dia e monta o boletim) · 14h18 / 19h11 / 23h23 (evolução do dia).
+# O "agora" fica fixo no início da rodada (AGORA_FIXO): a das 23h23 termina depois da meia-noite.
+RODADA = os.environ.get("RODADA", "").strip()
+os.environ.setdefault("AGORA_FIXO", dt.datetime.now().strftime("%Y-%m-%d %H:%M"))
+# Despertador antigo (sem o nome da rodada): a rodada da madrugada é a da manhã
+if not RODADA and os.environ.get("GITHUB_ACTIONS") and 3 <= int(os.environ["AGORA_FIXO"][11:13]) < 7:
+    RODADA = "04h17"
+
+
+def hoje_rodada():
+    return dt.datetime.strptime(os.environ["AGORA_FIXO"], "%Y-%m-%d %H:%M").date()
+
+
 def mes_atual():
-    hoje = dt.date.today()
+    hoje = hoje_rodada()
     inicio = hoje.replace(day=1)
     prox = (inicio + dt.timedelta(days=32)).replace(day=1)
     return inicio.isoformat(), (prox - dt.timedelta(days=1)).isoformat()
@@ -99,7 +112,7 @@ FIM_ACAREACAO = "2026-12-31"
 
 def periodos_backlog():
     """Mes passado completo + mes atual ate ontem (nunca mistura meses)."""
-    hoje = dt.date.today()
+    hoje = hoje_rodada()
     ini_mes = hoje.replace(day=1)
     fim_ant = ini_mes - dt.timedelta(days=1)
     saida = [(fim_ant.replace(day=1).isoformat(), fim_ant.isoformat())]
@@ -166,7 +179,7 @@ def sla(srm, grupo):
         return
     partes = separar_por_uf(ler(arquivos), grupo)
     limpar_temp("SLA")
-    hoje = dt.date.today()
+    hoje = hoje_rodada()
     for uf, bruto in partes.items():
         if bruto.empty:
             log(f"SLA {uf}: sem dados no periodo - planilha mantida como estava")
@@ -210,7 +223,8 @@ def backlog(srm, ufs):
 
 
 def main():
-    log(f"RODADA NUVEM (API) - {' + '.join(TIPOS)} - estados: {' '.join(ESTADOS)}")
+    log(f"RODADA NUVEM (API) - {' + '.join(TIPOS)} - estados: {' '.join(ESTADOS)}"
+        + (f" - rodada {RODADA}" if RODADA else "") + f" - agora fixo {os.environ['AGORA_FIXO']}")
     try:
         srm = SRM(log=log)
         if not srm.sessao_ok():
@@ -315,7 +329,8 @@ def main():
             from google.auth.transport.requests import AuthorizedSession
             svc = drive_api._svc()
             matriz_nuvem.publicar(svc, AuthorizedSession(svc._http.credentials), PASTA_SLA, atualizar_planilha,
-                                  completo=("SLA" in TIPOS and "BACKLOG" in TIPOS), log=log, srm=srm, express=express)
+                                  completo=("SLA" in TIPOS and "BACKLOG" in TIPOS), log=log, srm=srm, express=express,
+                                  rodada=RODADA)
         except Exception as e:
             log(f"[ERRO] MATRIZ: {e}")
             falhas.append("MATRIZ")

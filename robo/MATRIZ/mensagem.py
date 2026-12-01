@@ -136,3 +136,44 @@ def _bloco_tiktok(k, lista, ontem_txt):
     if len(lista) > MAX_AJ:
         m += f"… e mais {len(lista) - MAX_AJ} na sua planilha (aba 📋 SLA PACOTES, TikTok em vermelho)\n"
     return m + "🔴 atrasado · 🟡 vence hoje · ⚠️ +7 dias parado\n\n"
+
+
+def _dif(atual, antes, rotulo):
+    """'🟢 −85 desde 14h18' (cair é bom: atrasados, backlog, vencidos)."""
+    if _vazio(atual) or _vazio(antes) or not rotulo:
+        return ""
+    d = int(atual) - int(antes)
+    if d == 0:
+        return f" · ⚪ igual desde {rotulo}"
+    return f" · {'🔴 +' if d > 0 else '🟢 '}{_br(d)} desde {rotulo}"
+
+
+def _dif_pct(atual, antes, rotulo):
+    if _vazio(atual) or _vazio(antes) or not rotulo:
+        return ""
+    d = (atual - antes) * 100
+    if abs(d) < 0.05:
+        return f" · ⚪ igual desde {rotulo}"
+    return f" · {'🟢 +' if d > 0 else '🔴 '}{_br(d, 1)} pp desde {rotulo}"
+
+
+def montar_evolucao(base, data_txt, rodada, s, b, ant, ant_rot, manha, manha_rot, link):
+    """
+    Mensagem curta das rodadas da tarde/noite.
+    s / b = linha do SLA / Backlog da base (dict) · ant = foto da rodada anterior do dia · manha = foto das 04h17
+    """
+    m = f"*📈 EVOLUÇÃO DO DIA — {base} · {data_txt} às {rodada}*\n\n"
+    if s:
+        dem, suc = s.get("dem_hoje") or 0, s.get("suc_hoje") or 0
+        m += f"✅ *SLA DE HOJE ({data_txt})* — pacotes com prazo hoje, até agora\n"
+        m += f"📊 Anjun: *{pct(s.get('sla_a_hoje'))}* ({_br(suc)} de {_br(dem)} no prazo){_dif_pct(s.get('sla_a_hoje'), ant.get('sla_a_hoje'), ant_rot)}\n"
+        m += f"📈 Base: *{pct(s.get('sla_b_hoje'))}*{_dif_pct(s.get('sla_b_hoje'), ant.get('sla_b_hoje'), ant_rot)}\n\n"
+        m += f"🔴 *Atrasados: {_br(s.get('atrasado') or 0)}*{_dif(s.get('atrasado'), ant.get('atrasado'), ant_rot)}{_dif(s.get('atrasado'), manha.get('atrasado'), manha_rot)}\n"
+        m += f"🟡 Vence hoje, ainda em aberto: *{_br(s.get('hoje') or 0)}*\n\n"
+    if b:
+        m += f"📦 *Backlog total em aberto: {_br(b.get('total') or 0)}*{_dif(b.get('total'), ant.get('bl_total'), ant_rot)}{_dif(b.get('total'), manha.get('bl_total'), manha_rot)}\n"
+        m += f"🔥 Vencidos no backlog: *{_br(b.get('vencidos') or 0)}*{_dif(b.get('vencidos'), ant.get('bl_vencidos'), ant_rot)}\n\n"
+    if link:
+        m += f"🔗 Planilha da base: {link}\n\n"
+    m += "⚠️ *AÇÃO:* zerar os atrasados e o que vence hoje!"
+    return m

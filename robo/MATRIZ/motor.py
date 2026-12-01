@@ -13,6 +13,7 @@ Correções em relação aos scripts antigos:
   - Perda = motivo/status/indenização com PERDA, DEBIT, DESCONT ou vencido há 20+ dias (regra do Backlog) nos dois.
   - Valor declarado em texto "1.234,56" lido certo.
 """
+import os
 import re
 import unicodedata
 import datetime as dt
@@ -53,7 +54,12 @@ AL_PERDA, AL_URGENTE, AL_ROTA, AL_ESTOQUE, AL_OUTRA, AL_OUTROS = (
 
 
 def agora():
-    """Agora em Brasília, sem fuso (as datas do BD já vêm em horário de Brasília)."""
+    """Agora em Brasília, sem fuso (as datas do BD já vêm em horário de Brasília).
+    AGORA_FIXO="AAAA-MM-DD HH:MM" (gravado pelo run_cloud no início da rodada): a rodada das 23h23 termina
+    depois da meia-noite e não pode virar o dia no meio do cálculo."""
+    fixo = os.environ.get("AGORA_FIXO", "").strip()
+    if fixo:
+        return dt.datetime.strptime(fixo, "%Y-%m-%d %H:%M")
     return dt.datetime.now(FUSO).replace(tzinfo=None)
 
 
@@ -386,6 +392,7 @@ def calcular_sla(df, hoje=None):
         "justm_mes": just_m & ate_hoje(t["prazo_m"]), "justm_ontem": just_m & eh_ontem(t["prazo_m"]),
         "demb_ontem": b & eh_ontem(t["prazo_b"]), "sucb_ontem": ok_b & eh_ontem(t["prazo_b"]),
         "dem_hoje": a & (t["prazo"].dt.date == hoje.date()), "suc_hoje": ok_a & (t["prazo"].dt.date == hoje.date()),
+        "demb_hoje": b & (t["prazo_b"].dt.date == hoje.date()), "sucb_hoje": ok_b & (t["prazo_b"].dt.date == hoje.date()),
         "cv_mes": chegou_venc & ate_hoje(t["prazo"]), "cv_falha": chegou_venc & ate_hoje(t["prazo"]) & ~ok_a,
         "recebidos_mes": no_mes(t["entrada"]), "entregues_mes": entregue & no_mes(entrega),
         "backlog": aberto_ok, "valor_aberto": t["valor"].where(aberto_ok, 0.0),
@@ -528,6 +535,10 @@ def _pcts(d):
     d["sla_b_mes"] = div("sucb_mes", "demb_mes")
     d["sla_a_ontem"] = div("suc_ontem", "dem_ontem")
     d["sla_b_ontem"] = div("sucb_ontem", "demb_ontem")
+    if "dem_hoje" in d.columns:   # SLA do dia (prazo hoje) - usado na mensagem de evolução das rodadas da tarde/noite
+        d["sla_a_hoje"] = div("suc_hoje", "dem_hoje")
+    if "demb_hoje" in d.columns:
+        d["sla_b_hoje"] = div("sucb_hoje", "demb_hoje")
     if "demm_mes" in d.columns:
         d["sla_m_mes"] = div("sucm_mes", "demm_mes")
         d["sla_m_ontem"] = div("sucm_ontem", "demm_ontem")
