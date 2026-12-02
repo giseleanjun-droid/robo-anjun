@@ -206,6 +206,88 @@ class SRM:
             pag += 1
         return [r for r in out if not r.get("closedLoopTime")]
 
+    def exportar_perdas(self, inicio, fim, destino, is_test=1, timeout_min=20):
+        """Centro de Gestão > Gestão da Qualidade > Controle de Perdas > "Exportar" (02/12): o mesmo arquivo que
+        a Gisele baixava à mão para a pasta "3. Controle de Perdas" (N. Perdas_Mês). Filtro = Tempo de
+        Determinação de Responsabilidade. Retorna True (baixou) ou "SEM_DADOS"."""
+        corpo = {"waybillNumberList": [], "scanOrderNumberList": [], "responsibilityTypeList": [],
+                 "responsibilityStartTime": f"{inicio} 00:00:00", "responsibilityEndTime": f"{fim} 23:59:59",
+                 "delivererId": None, "isTest": is_test}
+        antes = {t["id"] for t in self._tarefas()}
+        self._post("/admin/lmLossResponsibility/pm/export", corpo)
+        limite = time.time() + timeout_min * 60
+        espera = 3
+        while time.time() < limite:
+            time.sleep(espera)
+            espera = min(espera + 2, 15)
+            novas = [t for t in self._tarefas() if t["id"] not in antes]
+            if not novas:
+                continue
+            tarefa = max(novas, key=lambda t: t["id"])
+            if tarefa.get("isFailed"):
+                msg = tarefa.get("failedMessage") or ""
+                if "Não há dados" in msg or "nao ha dados" in msg.lower():
+                    return "SEM_DADOS"
+                raise ErroSRM(f"exportacao de perdas falhou: {msg}")
+            if tarefa.get("fileUrl"):
+                self._baixar(tarefa["fileUrl"], destino)
+                self.log(f"   [API] perdas {inicio} a {fim}: {tarefa.get('successCount')} linhas -> {Path(destino).name}")
+                return True
+        raise ErroSRM(f"tempo limite de {timeout_min} min esperando a exportacao de perdas")
+
+    def exportar_destinatarios(self, waybills, destino, timeout_min=20):
+        """Consulta de pacotes > Exportar em lote > "Exportar dados dos destinatários" (02/12, caminho que a
+        Gisele mostrou): UMA exportação com até 100 mil AJs traz os dados do destinatário (telefone incluso),
+        em vez de 1 chamada por AJ. Vai para a mesma fila (/admin/excelTask/page). Retorna True ou "SEM_DADOS"."""
+        lista = [w for w in dict.fromkeys(waybills) if w][:100000]
+        if not lista:
+            return "SEM_DADOS"
+        antes = {t["id"] for t in self._tarefas()}
+        self._post("/admin/package/batchRecipientInfoExport", {"packageType": 1, "numberLists": lista})
+        limite = time.time() + timeout_min * 60
+        espera = 3
+        while time.time() < limite:
+            time.sleep(espera)
+            espera = min(espera + 2, 15)
+            novas = [t for t in self._tarefas() if t["id"] not in antes]
+            if not novas:
+                continue
+            tarefa = max(novas, key=lambda t: t["id"])
+            if tarefa.get("isFailed"):
+                msg = tarefa.get("failedMessage") or ""
+                if "Não há dados" in msg or "nao ha dados" in msg.lower():
+                    return "SEM_DADOS"
+                raise ErroSRM(f"exportacao de destinatarios falhou: {msg}")
+            if tarefa.get("fileUrl"):
+                self._baixar(tarefa["fileUrl"], destino)
+                self.log(f"   [API] destinatarios: {tarefa.get('successCount')} linhas -> {Path(destino).name}")
+                return True
+        raise ErroSRM(f"tempo limite de {timeout_min} min esperando a exportacao de destinatarios")
+
+    def telefones_lote(self, waybills, pasta):
+        """{waybill: telefone (só dígitos)} pela exportação de destinatários (ver exportar_destinatarios)."""
+        import pandas as pd
+        destino = Path(pasta) / "DESTINATARIOS.xlsx"
+        try:
+            if self.exportar_destinatarios(waybills, destino) is not True:
+                return {}
+            df = pd.read_excel(destino, dtype=str)
+        finally:
+            destino.unlink(missing_ok=True)   # dado pessoal: o arquivo não fica guardado
+        norm = {c: "".join(ch for ch in str(c).lower() if ch.isalnum()) for c in df.columns}
+        c_wb = next((c for c, n in norm.items() if "waybill" in n), None)
+        if c_wb is None:   # sem cabeçalho conhecido: a coluna em que os valores começam com AJ
+            c_wb = next((c for c in df.columns if df[c].astype(str).str.match(r"^AJ\d{6,}").mean() > .8), None)
+        c_tel = next((c for c, n in norm.items() if any(k in n for k in ("celular", "telefone", "mobile", "phone", "contato"))), None)
+        if c_wb is None or c_tel is None:
+            raise ErroSRM(f"exportacao de destinatarios: colunas nao reconhecidas ({list(df.columns)[:15]})")
+        out = {}
+        for wb, tel in zip(df[c_wb].astype(str).str.strip(), df[c_tel].fillna("").astype(str)):
+            dig = "".join(ch for ch in tel if ch.isdigit())
+            if wb and len(dig) >= 10 and "*" not in tel:
+                out[wb] = dig
+        return out
+
     def telefones(self, waybills, workers=10):
         """Telefone do destinatário de uma lista de waybills, direto da API (sem clicar na tela):
         1) /admin/package/packageInfoLimit por waybill -> campo 'receiveMobile' vem cifrado

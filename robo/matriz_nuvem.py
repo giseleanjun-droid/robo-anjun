@@ -82,6 +82,18 @@ def definir_contatos_srm(srm, waybills, log=print, limite_novos=800, express=Non
     global CONTATOS_SRM
     cache = _cache_ler("contatos") or {}
     novos = [wb for wb in dict.fromkeys(w for w in waybills if w) if wb not in cache]
+    if novos and srm is not None:
+        # 02/12: 1º caminho = "Exportar dados dos destinatários" do SRM (uma exportação só, até 100 mil AJs)
+        try:
+            import tempfile
+            lote = srm.telefones_lote(novos[:100000], tempfile.mkdtemp(prefix="dest_"))
+            log(f"   [MATRIZ] contatos (SRM, exportação de destinatários): {len(lote)}/{min(len(novos), 100000)} novos")
+            if lote:
+                cache.update(lote)
+                _cache_salvar("contatos", cache)
+                novos = [wb for wb in novos if wb not in cache]
+        except Exception as e:
+            log(f"   [MATRIZ] contatos (exportação de destinatários): erro ({e}) - tentando Express/SRM")
     if novos:
         alvo = novos[:limite_novos]
         achados = {}
@@ -104,6 +116,33 @@ def definir_contatos_srm(srm, waybills, log=print, limite_novos=800, express=Non
             _cache_salvar("contatos", cache)
         log(f"   [MATRIZ] contatos: {len(achados)}/{len(alvo)} novos (fila: {max(0, len(novos) - len(alvo))}) · cache total {len(cache)}")
     CONTATOS_SRM = cache
+
+
+def produtos_na_mensagem(B, express, log=print):
+    """02/12 (pedido da Gisele): a mensagem de validação de entrega diz QUAL produto é, logo depois da
+    plataforma. Fonte: Express > Consulta de pedidos > Exportação em lote > "Informações dos Produtos"
+    (uma exportação só para todos os AJs novos; o que já foi buscado fica no cache entre rodadas)."""
+    col = "Mensagem pronta (copiar)"
+    lista = B.get("lista")
+    if lista is None or col not in lista.columns:
+        return
+    cache = _cache_ler("produtos") or {}
+    novos = [wb for wb in dict.fromkeys(w for w in lista["Waybill"].tolist() if w) if wb not in cache]
+    if novos and express is not None:
+        import tempfile
+        try:
+            achados = express.produtos(novos[:100000], tempfile.mkdtemp(prefix="prod_"))
+            for wb in novos[:100000]:
+                cache[wb] = achados.get(wb, "")   # "" = já procurado, sem produto (não busca de novo)
+            _cache_salvar("produtos", cache)
+            log(f"   [MATRIZ] produtos (Express): {len(achados)}/{min(len(novos), 100000)} novos · cache {len(cache)}")
+        except Exception as e:
+            log(f"   [MATRIZ] produtos (Express): erro ({e})")
+    prod = lista["Waybill"].map(cache).fillna("")
+    tem = prod != ""
+    lista.loc[tem, col] = [m.replace("\n\nPor gentileza", f"\nProduto: {p}\n\nPor gentileza", 1) if isinstance(m, str) else m
+                           for m, p in zip(lista.loc[tem, col], prod[tem])]
+    log(f"   [MATRIZ] produtos na mensagem: {int(tem.sum())}/{len(lista)} pacotes")
 
 
 def coletar(tipo, uf, df, log=print):
@@ -427,6 +466,10 @@ def publicar(svc, sessao, pasta, enviar, completo, log=print, srm=None, express=
             definir_contatos_srm(srm, B["lista"]["Waybill"].tolist(), log, express=express)
         except Exception as e:
             log(f"   [MATRIZ] contatos: não buscados ({e})")
+    try:
+        produtos_na_mensagem(B, express, log)
+    except Exception as e:
+        log(f"   [MATRIZ] produtos: não colocados na mensagem ({e})")
 
     # planilhas das bases (criadas pela Gisele com o CriarPlanilhasBases.gs): links + dados para o robô público
     links, id_dados = {}, None

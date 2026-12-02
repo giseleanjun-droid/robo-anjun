@@ -97,6 +97,38 @@ def mes_atual():
     return inicio.isoformat(), (prox - dt.timedelta(days=1)).isoformat()
 
 
+PASTA_PERDAS = evolucao_mensal.PASTA_PERDAS   # "3. Controle de Perdas"
+DIAS_FECHAR_MES_PERDAS = 5   # até o dia 5 o mês anterior ainda é regravado
+
+
+def salvar_perdas_mes(srm):
+    """Exporta o Controle de Perdas do SRM e grava "N. Perdas_Mês" na pasta de perdas (nunca derruba a rodada)."""
+    hoje = hoje_rodada()
+    ini_atual = hoje.replace(day=1)
+    meses = [ini_atual]
+    if hoje.day <= DIAS_FECHAR_MES_PERDAS:
+        meses.insert(0, (ini_atual - dt.timedelta(days=1)).replace(day=1))
+    for ini in meses:
+        fim = (ini.replace(day=28) + dt.timedelta(days=4)).replace(day=1) - dt.timedelta(days=1)
+        nome = f"{ini.month}. Perdas_{evolucao_mensal.MESES[ini.month - 1]}"
+        arq = Path(TEMP) / f"PERDAS_{ini:%Y_%m}.xlsx"
+        try:
+            if srm.exportar_perdas(ini.isoformat(), fim.isoformat(), arq) is True:
+                atualizar_planilha(arq, PASTA_PERDAS, nome)
+                log(f"OK {nome}: gravado na pasta de Controle de Perdas")
+            else:
+                log(f"   {nome}: SRM sem perdas no período")
+        except SessaoExpirada:
+            raise
+        except Exception as e:
+            log(f"[AVISO] {nome}: não gravado ({e})")
+        finally:
+            try:
+                arq.unlink()
+            except OSError:
+                pass
+
+
 def janela_perdas():
     """Mes passado inteiro + mes atual ate o fim (o Controle de Perdas, diferente do Backlog, pode olhar
     pacotes que ainda nao fecharam o mes)."""
@@ -277,6 +309,12 @@ def main():
             matriz_nuvem.definir_acareacoes(srm, ini_p, FIM_ACAREACAO, log)
         except Exception as e:
             log(f"   [MATRIZ] Perdas/Acareação (SRM) não lidas ({e})")
+
+    # 02/12: o arquivo do mês na pasta "3. Controle de Perdas" ("12. Perdas_Dezembro"...) agora é o robô que grava,
+    # com a exportação do Controle de Perdas do SRM. Mês atual em toda rodada; o mês que fechou só até o dia 5
+    # (determinações que caem nos primeiros dias); depois disso ele não muda mais. A evolução lê esses arquivos.
+    if set(TODOS) <= set(ESTADOS):
+        salvar_perdas_mes(srm)
 
     falhas, geral = [], None
     ufs = [u for u in TODOS if u in ESTADOS] + [u for u in ESTADOS if u not in TODOS]

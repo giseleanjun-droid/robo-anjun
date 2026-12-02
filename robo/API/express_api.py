@@ -69,6 +69,68 @@ class Express:
             raise ErroExpress(f"{caminho}: code={code} msg={dados.get('msg')}")
         return dados.get("data")
 
+    def _tarefas(self):
+        dados = self._post("/admin/excelTask/page", {"pageNumber": 1, "pageSize": 50, "params": {}}, timeout=60) or {}
+        return dados.get("records") or []
+
+    def exportar_produtos(self, waybills, destino, timeout_min=20):
+        """Consulta de pedidos > Exportar > Exportação em lote > "Informações dos Produtos" (02/12, caminho
+        que a Gisele mostrou): uma exportação com até 100 mil AJs. Vai para a Lista de tarefas (/admin/excelTask/page).
+        Retorna True (baixou) ou "SEM_DADOS"."""
+        import time
+        lista = [w for w in dict.fromkeys(waybills) if w][:100000]
+        if not lista:
+            return "SEM_DADOS"
+        antes = {t.get("id") for t in self._tarefas()}
+        self._post("/admin/batchNumberExport/orderItemInfo", {"numberType": 1, "numberList": lista})
+        limite = time.time() + timeout_min * 60
+        espera = 3
+        while time.time() < limite:
+            time.sleep(espera)
+            espera = min(espera + 2, 15)
+            novas = [t for t in self._tarefas() if t.get("id") not in antes]
+            if not novas:
+                continue
+            tarefa = max(novas, key=lambda t: t.get("id") or 0)
+            if tarefa.get("isFailed"):
+                msg = tarefa.get("failedMessage") or ""
+                if "Não há dados" in msg or "nao ha dados" in msg.lower():
+                    return "SEM_DADOS"
+                raise ErroExpress(f"exportacao de produtos falhou: {msg}")
+            url = tarefa.get("fileUrl") or tarefa.get("url") or tarefa.get("downloadUrl")
+            if url:
+                destino = Path(destino)
+                destino.parent.mkdir(parents=True, exist_ok=True)
+                r = requests.get(url, timeout=600)
+                r.raise_for_status()
+                destino.write_bytes(r.content)
+                self.log(f"   [EXPRESS] produtos: {tarefa.get('successCount')} linhas -> {destino.name}")
+                return True
+        raise ErroExpress(f"tempo limite de {timeout_min} min esperando a exportacao de produtos")
+
+    def produtos(self, waybills, pasta):
+        """{waybill: "produto 1; produto 2"} pela exportação "Informações dos Produtos"."""
+        import pandas as pd
+        destino = Path(pasta) / "PRODUTOS.xlsx"
+        try:
+            if self.exportar_produtos(waybills, destino) is not True:
+                return {}
+            df = pd.read_excel(destino, dtype=str)
+        finally:
+            destino.unlink(missing_ok=True)
+        norm = {c: "".join(ch for ch in str(c).lower() if ch.isalnum()) for c in df.columns}
+        c_wb = next((c for c in df.columns if df[c].astype(str).str.match(r"^AJ\d{6,}").mean() > .8), None)
+        c_pr = next((c for c, n in norm.items() if any(k in n for k in ("nomedoproduto", "nomedoitem", "produto", "descricao", "itemname", "goodsname", "productname"))), None)
+        if c_wb is None or c_pr is None:
+            raise ErroExpress(f"exportacao de produtos: colunas nao reconhecidas ({list(df.columns)[:20]})")
+        out = {}
+        for wb, pr in zip(df[c_wb].astype(str).str.strip(), df[c_pr].fillna("").astype(str).str.strip()):
+            if wb and pr and pr.lower() not in ("nan", "--", "-"):
+                atual = out.get(wb, [])
+                if pr not in atual:
+                    out[wb] = atual + [pr]
+        return {wb: "; ".join(v)[:200] for wb, v in out.items()}
+
     def telefones(self, waybills, dias_criacao=20, tam_pagina=1000, max_paginas=30):
         """Telefone do destinatario de uma lista de waybills, direto do Express:
         1) /admin/orderWaybill/page ja traz 'receiveMobile' (cifrado) de varios pedidos numa unica
