@@ -64,18 +64,25 @@ def exportar_em_base(e, destino):
         "operator": os.environ.get("EXPRESS_OPERADOR", "gfbfreitas"), "operatorId": int(os.environ.get("EXPRESS_OPERADOR_ID", "12382"))}, timeout=300)
     log(f"exportação pedida: {' '.join(UFS)} · criados de {ini[:10]} a {fim[:10]}")
     limite = time.time() + 90 * 60
-    tarefa = None
+    tarefa, meu_id = None, None
     while time.time() < limite:
         time.sleep(60)
         try:
-            novas = [t for t in e._tarefas() if t["id"] not in antes and "pedidos" in (t.get("fileName") or "")]
+            tarefas = e._tarefas()
         except Exception as ex:   # a API às vezes derruba a conexão: tenta de novo no próximo minuto
             log("lista de tarefas falhou, tentando de novo:", str(ex)[:80])
             continue
-        if not novas:
+        if meu_id is None:
+            # a MINHA tarefa é a 1ª nova de "pedidos todos exportar" que aparece depois do pedido (a mais antiga das novas).
+            # Outras exportações da mesma conta (Painel HUB, a Gisele) podem aparecer depois: o id fica preso nesta.
+            novas = sorted((t for t in tarefas if t["id"] not in antes and "pedidos todos" in (t.get("fileName") or "")), key=lambda t: t["id"])
+            if not novas:
+                continue
+            meu_id = novas[0]["id"]
+        tarefa = next((t for t in tarefas if t["id"] == meu_id), None)
+        if not tarefa:
             continue
-        tarefa = novas[0]
-        log(f"exportação: {tarefa.get('successCount')} de {tarefa.get('estimateCount')}")
+        log(f"exportação {meu_id}: {tarefa.get('successCount')} de {tarefa.get('estimateCount')}")
         if tarefa["status"] != 1:
             break
     if not tarefa or not tarefa.get("fileUrl"):
@@ -417,14 +424,22 @@ def main():
     arq = os.environ.get("DEVOL_ARQUIVO") or exportar_em_base(e, tmp / "em_base.xlsx")   # DEVOL_ARQUIVO: teste com export já baixado
     df = pd.read_excel(arq, sheet_name=0, dtype=str)
     log(f"pacotes em base: {len(df)}")
+    ant = ler_abas(svc, fid, ["📋 CONTROLE", "📈 EVOLUÇÃO"])
+    if os.environ.get("DEVOL_RESET") == "1":   # recomeça o controle do zero (ex.: rodada que gravou dado errado)
+        ant = {k: pd.DataFrame() for k in ant}
+    # trava: exportação muito menor que a da última rodada = arquivo errado/incompleto -> não grava nada
+    ev_ant = ant["📈 EVOLUÇÃO"]
+    if len(df) < 5000 or (len(ev_ant) and "Total em base (export)" in ev_ant.columns
+                          and len(df) < 0.5 * float(ev_ant["Total em base (export)"].iloc[-1] or 0)):
+        sys.exit(f"exportação com só {len(df)} pacotes (muito menor que o normal): NADA foi gravado. Rode de novo.")
     perdas = perdas_lancadas(svc)
     log(f"perdas lançadas (mês atual + anterior): {len(perdas)}")
     A, B = classificar(df, perdas)
     log(f"não pertence à base: {len(A)} · devolver: {len(B)} {B['Motivo'].str[:12].value_counts().to_dict()}")
-    ant = ler_abas(svc, fid, ["📋 CONTROLE", "📈 EVOLUÇÃO"])
     ctrl = atualizar_controle(ant["📋 CONTROLE"], A, B, e)
     evol = ant["📈 EVOLUÇÃO"]
     lin = linha_evolucao(ctrl)
+    lin["Total em base (export)"] = len(df)
     if len(evol) and "Data" in evol.columns:
         evol = evol[evol["Data"] != lin["Data"]]   # 1 linha por dia (a última rodada do dia)
     evol = pd.concat([evol, pd.DataFrame([lin])], ignore_index=True)
