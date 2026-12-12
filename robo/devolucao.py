@@ -1,0 +1,444 @@
+# -*- coding: utf-8 -*-
+"""
+devolucao.py - MONITOR DE DEVOLUÇÃO das bases (roda no GitHub, 1x por dia de manhã, ou no notebook).
+
+1) Exporta do Express ("Logística pedidos todos exportar" = /admin/order/waybillExportAll) os pacotes EM BASE
+   (Recebido no ponto / Em rota / Pedido com anomalia) das UFs da regional.
+2) Regra (Gisele, 12/12):  Ponto de entrada = quem RECEBEU · Ponto de pré-entrega = quem DEVE entregar.
+     1º 🟣 INTERCEPTADO (Causa do problema = package_intercepted)      -> devolver HOJE (prioridade)
+     2º 🔄 NÃO PERTENCE À BASE (entrada ≠ pré-entrega)                  -> devolver até amanhã
+     3º 🔴 VENCIDO (20+ dias na base: é quando o Controle de Perdas lança "Prazo excedido pela base de entrega")
+     4º 🟠 7+ dias na base / avariado-retorno                           -> devolver em até 2 dias (senão vira extravio)
+   Fora da lista: perda já lançada (Controle de Perdas do mês atual e do anterior, ou "Perda confirmada" no Express).
+3) CONTROLE: todo pacote que já entrou na lista fica no histórico. Quem saiu da base tem o rastreio consultado
+   (/admin/track/{AJ}) para saber: devolvido pela base e NÃO chegou no HUB (🚨 cobrar HUB) · recebido no HUB ·
+   chegou na base correta · entregue.
+4) Grava tudo na planilha GERAL e PRIVADA "Devolução de pacotes - bases" (pasta do SLA, criada 1x pela Gisele; a
+   conta de serviço só atualiza). As bases NÃO veem essa planilha: o bases.py (robo-whatsapp) põe na planilha de
+   cada base só as linhas dela (aba 🚨 DEVOLUÇÃO URGENTE), e o aviso.py manda a aba 📲 MENSAGENS nos grupos.
+
+Variáveis: DRIVE_TOKEN (conta de serviço), MANAGE_SESSAO (sessão do Express), PASTA_SLA, UFS_DEVOLUCAO.
+"""
+import concurrent.futures as cf
+import datetime as dt
+import io
+import os
+import re
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import pandas as pd
+
+AQUI = Path(__file__).resolve().parent
+sys.path.insert(0, str(AQUI))
+from API import express_api  # noqa: E402
+
+PASTA_SLA = os.environ.get("PASTA_SLA", "1TbyGzripz0UWUOeLjuy0qbyVToOt3uyi")
+NOME_PLANILHA = os.environ.get("AVISO_PLANILHA", "Devolução de pacotes - bases")
+UFS = os.environ.get("UFS_DEVOLUCAO", "GO DF TO MS MT AC RO").split()
+DIAS_CRIACAO = int(os.environ.get("DIAS_CRIACAO_DEVOLUCAO", "75"))
+STATUS_EM_BASE = [8, 9, 11]   # Recebido no ponto de entrega / Em rota de entrega / Pedido com anomalia
+DIAS_COBRAR_HUB = 2           # devolvido pela base há 2+ dias sem bipe de chegada no HUB -> cobrar o HUB
+FINAIS = ("✅ Entregue", "📥 Recebido no HUB", "🏠 Chegou na base correta")
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+PLANILHA = "application/vnd.google-apps.spreadsheet"
+
+
+def log(*a):
+    print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+
+# ------------------------------------------------------------------ Express
+def exportar_em_base(e, destino):
+    """Dispara a exportação dos pacotes em base e baixa o xlsx quando a tarefa terminar (até 90 min)."""
+    hoje = dt.date.today()
+    ini = f"{hoje - dt.timedelta(days=DIAS_CRIACAO)} 00:00:00"
+    fim = f"{hoje} 23:59:59"
+    antes = {t["id"] for t in e._tarefas()}
+    e._post("/admin/order/waybillExportAll", {
+        "customerIds": [], "customerChannelList": [], "waybillStatus": STATUS_EM_BASE, "receiveStateList": UFS,
+        "createStartTime": ini, "createEndTime": fim, "numList": [], "numList01": ini, "numList02": fim,
+        "waybillNumbers": [], "dataType": 1, "isOriginalReturn": None, "type": "CSV", "sourceType": 2,
+        "operator": os.environ.get("EXPRESS_OPERADOR", "gfbfreitas"), "operatorId": int(os.environ.get("EXPRESS_OPERADOR_ID", "12382"))}, timeout=300)
+    log(f"exportação pedida: {' '.join(UFS)} · criados de {ini[:10]} a {fim[:10]}")
+    limite = time.time() + 90 * 60
+    tarefa = None
+    while time.time() < limite:
+        time.sleep(60)
+        try:
+            novas = [t for t in e._tarefas() if t["id"] not in antes and "pedidos" in (t.get("fileName") or "")]
+        except Exception as ex:   # a API às vezes derruba a conexão: tenta de novo no próximo minuto
+            log("lista de tarefas falhou, tentando de novo:", str(ex)[:80])
+            continue
+        if not novas:
+            continue
+        tarefa = novas[0]
+        log(f"exportação: {tarefa.get('successCount')} de {tarefa.get('estimateCount')}")
+        if tarefa["status"] != 1:
+            break
+    if not tarefa or not tarefa.get("fileUrl"):
+        raise RuntimeError(f"exportação do Express não terminou: {tarefa}")
+    Path(destino).write_bytes(e.http.get(tarefa["fileUrl"], timeout=900).content)
+    return destino
+
+
+def rastreio(e, wb):
+    for n in range(4):
+        try:
+            j = e.http.get(express_api.BASE_URL + "/admin/track/" + wb, timeout=60).json()
+            if j.get("code") == 200:
+                return j.get("data") or []
+            if "login" in str(j.get("msg", "")).lower():
+                raise express_api.SessaoExpirada(j.get("msg"))
+        except express_api.SessaoExpirada:
+            raise
+        except Exception:
+            pass
+        time.sleep(2 * (n + 1))
+    return None
+
+
+def eh_hub(site):
+    return bool(site) and "-W-" not in site   # bases: XX-W-...; HUB/centro de distribuição: GO-74, DF-..., etc.
+
+
+def situacao_rastreio(ev, base):
+    """Eventos do /track (mais novo primeiro) -> (situação, data, detalhe)."""
+    if not ev:
+        return "❔ Sem rastreio", "", ""
+    for x in ev:
+        if "assinado" in (x.get("status") or "").lower():
+            return "✅ Entregue", x.get("dateTime", ""), f"{x.get('siteName')}: {x.get('status', '')[:60]}"
+    # devolução da base: "saiu de [BASE] e foi devolvido ao centro de trânsito" / "saiu do centro de transbordo [BASE] e foi enviado para [HUB]"
+    i_dev = None
+    for i, x in enumerate(ev):
+        st = x.get("status") or ""
+        if x.get("siteName") == base and ("devolvido ao centro" in st or ("saiu do centro de transbordo" in st and "enviado para" in st)):
+            i_dev = i
+            break
+    if i_dev is None:
+        u = ev[0]
+        return "❔ Saiu da lista (ver rastreio)", u.get("dateTime", ""), f"{u.get('siteName')}: {(u.get('status') or '')[:70]}"
+    dev = ev[i_dev]
+    depois = ev[:i_dev]   # eventos mais novos que a devolução
+    for x in reversed(depois):   # do mais antigo para o mais novo
+        if eh_hub(x.get("siteName")):
+            outra = next((y for y in depois if "recebido pelo ponto" in (y.get("status") or "") and y.get("siteName") != base), None)
+            if outra:
+                return "🏠 Chegou na base correta", outra.get("dateTime", ""), f"{outra.get('siteName')}"
+            return "📥 Recebido no HUB", x.get("dateTime", ""), f"{x.get('siteName')}: {(x.get('status') or '')[:60]}"
+    return "🚚 Devolvido pela base · não chegou no HUB", dev.get("dateTime", ""), (dev.get("status") or "")[:90]
+
+
+def _data_track(s):
+    return pd.to_datetime(s, format="%d-%m-%Y %H:%M:%S", errors="coerce")
+
+
+# ------------------------------------------------------------------ regra
+def classificar(df, perdas):
+    """Export do Express -> (A = não pertence à base, B = devolver por prazo/prioridade)."""
+    agora = pd.Timestamp(dt.datetime.now())
+    t = lambda c: pd.to_datetime(df[c], format="%d-%m-%Y %H:%M:%S", errors="coerce")
+    df = df.copy()
+    df["status_hora"] = t("hora do status mais recente")
+    df["Dias na base"] = (agora - df["status_hora"]).dt.days
+    df["UF"] = df["Ponto de entrada"].fillna("").str[:2]
+    ult = df["Conteúdo da Última Rota"].fillna("")
+    causa = df["Causa do problema"].fillna("")
+    desc = df["Descrição da causa do problema do pacote"].fillna("")
+    devolvido = ult.str.contains("devolvido ao centro|saiu do centro de transbordo|bloqueado em", case=False) | df["Devolvido ou não"].notna()
+    perda = desc.str.contains("Perda confirmada", case=False) | df["Número do Waybill"].isin(perdas)
+    base = df["UF"].isin(UFS) & df["Status do Pacote"].isin(["Recebido no ponto de entrega", "Em rota de entrega", "Pedido com anomalia"])
+    ok = base & ~devolvido & ~perda
+    intercept = causa.eq("package_intercepted") | desc.str.contains("interceptado", case=False)
+    errado = df["Ponto de entrada"].notna() & df["Ponto de Pré-entrega"].notna() & (df["Ponto de entrada"] != df["Ponto de Pré-entrega"])
+    retorno = desc.str.contains("Retorno", case=False)
+    d = df["Dias na base"]
+    hoje, amanha, lim2 = dt.date.today(), dt.date.today() + dt.timedelta(days=1), dt.date.today() + dt.timedelta(days=2)
+
+    A = df[ok & errado & ~intercept].copy()
+    A["Motivo"] = "NÃO PERTENCE À BASE – devolver ao HUB (é da " + A["Ponto de Pré-entrega"] + ")"
+    A["Prioridade"] = 2
+    A["Devolver até"] = amanha.strftime("%d/%m/%Y")
+
+    B = df[ok & ~(errado & ~intercept) & (intercept | retorno | (d >= 7))].copy()
+    m = pd.Series("7+ dias na base – devolver (senão vira extravio)", index=B.index)
+    m[retorno.reindex(B.index)] = "Avariado – retorno – devolver"
+    m[B["Dias na base"] >= 20] = "VENCIDO (20+ dias na base) – devolver hoje"
+    m[intercept.reindex(B.index)] = "INTERCEPTADO – PRIORIDADE – devolver hoje"
+    B["Motivo"] = m
+    B["Prioridade"] = m.map(lambda s: 1 if s.startswith("INTER") else 3 if s.startswith("VENC") else 4)
+    lim = (B["status_hora"] + pd.Timedelta(days=19)).dt.date
+    B["Devolver até"] = [min(lim2, max(amanha, x)).strftime("%d/%m/%Y") if pd.notna(x) else lim2.strftime("%d/%m/%Y") for x in lim]
+    B.loc[B["Prioridade"].isin([1, 3]), "Devolver até"] = hoje.strftime("%d/%m/%Y")
+    return A, B
+
+
+# ------------------------------------------------------------------ Drive
+def drive():
+    from google.oauth2 import service_account
+    from googleapiclient.discovery import build
+    cred = service_account.Credentials.from_service_account_file(os.environ["DRIVE_TOKEN"], scopes=["https://www.googleapis.com/auth/drive"])
+    return build("drive", "v3", credentials=cred, cache_discovery=False)
+
+
+def achar(svc, nome, pasta=PASTA_SLA, mime=PLANILHA):
+    q = f"'{pasta}' in parents and name = '{nome}' and trashed = false and mimeType = '{mime}'"
+    f = svc.files().list(q=q, fields="files(id)", supportsAllDrives=True, includeItemsFromAllDrives=True).execute()["files"]
+    return f[0]["id"] if f else None
+
+
+def exportar_xlsx(svc, fid):
+    from googleapiclient.http import MediaIoBaseDownload
+    buf = io.BytesIO()
+    dl = MediaIoBaseDownload(buf, svc.files().export_media(fileId=fid, mimeType=XLSX))
+    feito = False
+    while not feito:
+        _, feito = dl.next_chunk()
+    return buf.getvalue()
+
+
+def ler_abas(svc, fid, nomes):
+    x = pd.read_excel(io.BytesIO(exportar_xlsx(svc, fid)), sheet_name=None, dtype=str)
+    return {n: x[n].fillna("") if n in x else pd.DataFrame() for n in nomes}
+
+
+def perdas_lancadas(svc):
+    """AJs com perda lançada no Controle de Perdas do mês atual e do anterior (pasta "3. Controle de Perdas")."""
+    import evolucao_mensal as ev
+    hoje = dt.date.today()
+    meses = {hoje.month, (hoje.replace(day=1) - dt.timedelta(days=1)).month}
+    out = set()
+    for f in ev._filhos(svc, ev.PASTA_PERDAS, f"and mimeType = '{PLANILHA}'"):
+        m = re.match(r"\s*(\d+)\s*\.\s*Perdas_", f["name"])
+        if m and int(m.group(1)) in meses:
+            x = pd.read_excel(io.BytesIO(exportar_xlsx(svc, f["id"])), dtype=str)
+            out |= set(ev._col(x, "numerodowaybill").dropna().astype(str).str.strip())
+    return out
+
+
+def links_bases(svc):
+    import matriz_nuvem as mn
+    return mn.planilhas_das_bases(svc, PASTA_SLA)[0]
+
+
+# ------------------------------------------------------------------ controle / histórico
+COLS_CTRL = ["AJ", "UF", "Base", "Motivo", "Prioridade", "Base correta (pré-entrega)", "Entrou na lista em", "Última vez na lista",
+             "Dias na lista", "Situação", "Situação desde", "Detalhe do rastreio", "Cliente", "Valor declarado"]
+
+
+def atualizar_controle(ctrl, A, B, e):
+    hoje = dt.date.today().strftime("%d/%m/%Y")
+    lista = pd.concat([
+        A.assign(Base=A["Ponto de entrada"]), B.assign(Base=B["Ponto de entrada"])])
+    lista = lista.sort_values("Prioridade").drop_duplicates("Número do Waybill")
+    novo = pd.DataFrame({"AJ": lista["Número do Waybill"], "UF": lista["UF"], "Base": lista["Base"], "Motivo": lista["Motivo"],
+                         "Prioridade": lista["Prioridade"].astype(str), "Base correta (pré-entrega)": lista["Ponto de Pré-entrega"],
+                         "Cliente": lista["Nome do Cliente Merchant"], "Valor declarado": lista["Valor declarado"]})
+    ctrl = ctrl.reindex(columns=COLS_CTRL).fillna("") if len(ctrl) else pd.DataFrame(columns=COLS_CTRL)
+    ctrl = ctrl.set_index("AJ")
+    novo = novo.set_index("AJ")
+    for aj, r in novo.iterrows():
+        if aj in ctrl.index:
+            for c in ("UF", "Base", "Motivo", "Prioridade", "Base correta (pré-entrega)", "Cliente", "Valor declarado"):
+                ctrl.at[aj, c] = r[c]
+        else:
+            ctrl.loc[aj] = {**{c: "" for c in COLS_CTRL if c != "AJ"}, **r.to_dict(), "Entrou na lista em": hoje}
+        ctrl.at[aj, "Última vez na lista"] = hoje
+        if ctrl.at[aj, "Situação"] != "⏳ Pendente na base":
+            ctrl.at[aj, "Situação desde"] = hoje
+        ctrl.at[aj, "Situação"] = "⏳ Pendente na base"
+        ctrl.at[aj, "Detalhe do rastreio"] = ""
+    # quem NÃO está mais na lista de hoje e ainda não tem situação final: consulta o rastreio
+    fora = [aj for aj in ctrl.index if aj not in novo.index and not str(ctrl.at[aj, "Situação"]).startswith(FINAIS)]
+    log(f"controle: {len(novo)} na lista hoje · {len(fora)} saíram da lista e serão rastreados")
+
+    def um(aj):
+        return aj, rastreio(e, aj)
+    with cf.ThreadPoolExecutor(max_workers=6) as ex:
+        for aj, ev in ex.map(um, fora):
+            sit, quando, det = situacao_rastreio(ev, ctrl.at[aj, "Base"])
+            q = _data_track(quando)
+            if sit.startswith("🚚") and pd.notna(q) and (pd.Timestamp.now() - q).days >= DIAS_COBRAR_HUB:
+                sit = "🚨 COBRAR HUB · devolvido pela base e não chegou"
+            ctrl.at[aj, "Situação"] = sit
+            ctrl.at[aj, "Situação desde"] = q.strftime("%d/%m/%Y") if pd.notna(q) else quando
+            ctrl.at[aj, "Detalhe do rastreio"] = det
+    ctrl = ctrl.reset_index()
+    ent = pd.to_datetime(ctrl["Entrou na lista em"], format="%d/%m/%Y", errors="coerce")
+    ctrl["Dias na lista"] = (pd.Timestamp(dt.date.today()) - ent).dt.days.fillna(0).astype(int).astype(str)
+    return ctrl[COLS_CTRL]
+
+
+def linha_evolucao(ctrl):
+    s = ctrl["Situação"].astype(str)
+    pend = ctrl[s == "⏳ Pendente na base"]
+    mot = pend["Motivo"].astype(str)
+    return {"Data": dt.datetime.now().strftime("%d/%m/%Y"), "Hora": dt.datetime.now().strftime("%H:%M"),
+            "Pendentes na base": len(pend),
+            "Interceptados": int(mot.str.startswith("INTER").sum()), "Não pertence à base": int(mot.str.startswith("NÃO").sum()),
+            "Vencidos 20+": int(mot.str.startswith("VENC").sum()), "7+ dias / avariado": int(mot.str.startswith(("7+", "Avariado")).sum()),
+            "Devolvidos · a caminho do HUB": int(s.str.startswith("🚚").sum()), "🚨 Cobrar HUB": int(s.str.startswith("🚨").sum()),
+            "Recebidos no HUB": int(s.str.startswith("📥").sum()), "Chegaram na base correta": int(s.str.startswith("🏠").sum()),
+            "Entregues": int(s.str.startswith("✅").sum()), "Total já listado": len(ctrl)}
+
+
+# ------------------------------------------------------------------ planilha
+def montar_planilha(caminho, A, B, ctrl, evol, links):
+    from openpyxl import Workbook
+    from openpyxl.chart import LineChart, Reference
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+    agora = dt.datetime.now()
+    hoje, amanha = agora.date(), agora.date() + dt.timedelta(days=1)
+    azul = PatternFill("solid", fgColor="1F4E78")
+
+    A2 = A.rename(columns={"Ponto de entrada": "Base que recebeu (entrada)", "Ponto de Pré-entrega": "Base correta (pré-entrega)",
+                           "hora do status mais recente": "Último status em"})
+    A2 = A2[["UF", "Base que recebeu (entrada)", "Número do Waybill", "Base correta (pré-entrega)", "Status do Pacote", "Último status em",
+             "Dias na base", "Conteúdo da Última Rota", "Nome do Cliente Merchant", "Cidade do destinatário", "Devolver até", "Motivo"]]
+    A2 = A2.rename(columns={"Motivo": "Tratativa"}).sort_values(["UF", "Base que recebeu (entrada)"])
+    B2 = B.rename(columns={"Ponto de entrada": "Base", "hora do status mais recente": "Último status em", "Motivo": "Motivo devolução"})
+    B2 = B2[["UF", "Base", "Prioridade", "Número do Waybill", "Status do Pacote", "Último status em", "Dias na base", "Motivo devolução",
+             "Conteúdo da Última Rota", "Descrição da causa do problema do pacote", "Nome do Cliente Merchant", "Cidade do destinatário",
+             "Devolver até"]].sort_values(["UF", "Base", "Prioridade", "Dias na base"], ascending=[True, True, True, False])
+
+    s = ctrl["Situação"].astype(str)
+    mot = ctrl["Motivo"].astype(str)
+    pend = s == "⏳ Pendente na base"
+    R = pd.DataFrame({
+        "Interceptados (prioridade)": ctrl[pend & mot.str.startswith("INTER")].groupby("Base").size(),
+        "Outra base (devolver)": ctrl[pend & mot.str.startswith("NÃO")].groupby("Base").size(),
+        "Vencidos 20+ dias": ctrl[pend & mot.str.startswith("VENC")].groupby("Base").size(),
+        "7+ dias / avariado": ctrl[pend & mot.str.startswith(("7+", "Avariado"))].groupby("Base").size(),
+        "Devolvidos · a caminho do HUB": ctrl[s.str.startswith("🚚")].groupby("Base").size(),
+        "🚨 Cobrar HUB": ctrl[s.str.startswith("🚨")].groupby("Base").size(),
+        "Recebidos no HUB / base correta": ctrl[s.str.startswith(("📥", "🏠"))].groupby("Base").size(),
+    }).fillna(0).astype(int)
+    R["Pendentes na base"] = R.iloc[:, :4].sum(axis=1)
+    R = R.sort_values(["Pendentes na base", "🚨 Cobrar HUB"], ascending=False)
+    R.index.name = "Base"
+    R = R.reset_index()
+    R.insert(0, "UF", R["Base"].str[:2])
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "📢 AVISO"
+    aviso = [
+        "📢 CONTROLE DE DEVOLUÇÃO DAS BASES (planilha da Gisele · as bases veem só a aba 🚨 DEVOLUÇÃO URGENTE na planilha delas)",
+        f"Atualizado em {agora:%d/%m/%Y %H:%M} · fonte: Express (consulta de pacotes) · pacotes em base de {', '.join(UFS)}",
+        "",
+        "REGRA (prioridade): 1º 🟣 INTERCEPTADO = devolver HOJE · 2º 🔄 NÃO PERTENCE À BASE (Ponto de entrada ≠ Ponto de pré-entrega) = até amanhã",
+        "                    3º 🔴 VENCIDO (20+ dias na base) = HOJE · 4º 🟠 7+ dias na base / avariado-retorno = em até 2 dias (senão vira extravio)",
+        f"PRAZO: outra base até {amanha:%d/%m/%Y}; interceptados e vencidos HOJE; os demais até a coluna 'Devolver até'.",
+        "⚠️ Pacote que não for devolvido no prazo vai gerar PERDA PARA A BASE no Controle de Perdas, com desconto do valor do pacote.",
+        "🚫 As bases NÃO devem segurar pacotes que não pertencem a elas: devolver ao HUB na próxima expedição (base errada vira extravio).",
+        "",
+        "ACOMPANHAMENTO (aba 📋 CONTROLE): todo pacote que entrou na lista fica no histórico e o rastreio é consultado todo dia:",
+        f"   ⏳ Pendente na base · 🚚 Devolvido pela base (a caminho do HUB) · 🚨 COBRAR HUB (devolvido há {DIAS_COBRAR_HUB}+ dias sem chegar) ·",
+        "   📥 Recebido no HUB · 🏠 Chegou na base correta · ✅ Entregue · ❔ Saiu da lista (ver rastreio)",
+        "Perda já lançada no Controle de Perdas fica fora da lista (não cobra a base duas vezes).",
+    ]
+    for i, t in enumerate(aviso, 1):
+        c = ws.cell(i, 1, t)
+        c.font = Font(name="Arial", size=13 if i == 1 else 11, bold=i in (1, 4, 7, 8, 10), color="C00000" if t.startswith(("⚠️", "🚫")) else "000000")
+    ws.column_dimensions["A"].width = 170
+
+    def tabela(nome, D, larg):
+        w = wb.create_sheet(nome)
+        w.append(list(D.columns))
+        for r in D.itertuples(index=False):
+            w.append(["" if (isinstance(v, float) and pd.isna(v)) else v for v in r])
+        for c in w[1]:
+            c.font, c.fill = Font(name="Arial", bold=True, color="FFFFFF"), azul
+            c.alignment = Alignment(wrap_text=True, vertical="center")
+        for i, l in enumerate(larg, 1):
+            w.column_dimensions[get_column_letter(i)].width = l
+        w.freeze_panes = "A2"
+        w.auto_filter.ref = w.dimensions
+        return w
+
+    tabela("📊 RESUMO POR BASE", R, [5, 14, 16, 16, 14, 16, 18, 14, 20, 14])
+    tabela("🚨 COBRAR HUB", ctrl[s.str.startswith(("🚨", "🚚"))].sort_values(["Situação", "Situação desde"]), [20, 5, 13, 40, 9, 16, 14, 14, 9, 40, 14, 60, 34, 12])
+    tabela("🔄 NÃO PERTENCE À BASE", A2, [5, 22, 20, 22, 22, 19, 10, 55, 40, 18, 13, 40])
+    tabela("⏰ DEVOLVER (PRAZO)", B2, [5, 13, 10, 20, 22, 19, 10, 42, 55, 30, 40, 18, 13])
+    tabela("📋 CONTROLE", ctrl.sort_values(["Situação", "UF", "Base"]), [20, 5, 13, 40, 9, 16, 14, 14, 9, 40, 14, 60, 34, 12])
+    we = tabela("📈 EVOLUÇÃO", evol, [12, 7] + [14] * (len(evol.columns) - 2))
+    if len(evol) >= 2:
+        ch = LineChart()
+        ch.title, ch.height, ch.width = "Evolução da devolução", 9, 26
+        cols = [c for c in ("Pendentes na base", "🚨 Cobrar HUB", "Recebidos no HUB", "Entregues") if c in evol.columns]
+        for c in cols:
+            j = list(evol.columns).index(c) + 1
+            ch.add_data(Reference(we, min_col=j, min_row=1, max_row=len(evol) + 1), titles_from_data=True)
+        ch.set_categories(Reference(we, min_col=1, min_row=2, max_row=len(evol) + 1))
+        ch.legend.position = "b"
+        we.add_chart(ch, f"A{len(evol) + 4}")
+
+    # mensagens do WhatsApp (aviso.py manda): só bases com pendência e com planilha
+    wm = wb.create_sheet("📲 MENSAGENS")
+    wm.append(["BASE", "DATA", "MENSAGEM"])
+    for r in R.itertuples(index=False):
+        base = r.Base
+        if base not in links or not r[-1]:
+            continue
+        inter, outra, venc, sete = r[2], r[3], r[4], r[5]
+        t = (f"🔄 *DEVOLUÇÃO DE PACOTES – {base}*\n\nOlá, time! Levantamento de hoje ({hoje:%d/%m}) no Express dos pacotes que estão na base "
+             "de vocês e precisam ser *devolvidos ao HUB*:\n\n")
+        if inter:
+            t += f"🟣 *{inter}* pacote(s) *INTERCEPTADOS* ➜ *PRIORIDADE*: devolver *HOJE*\n"
+        if outra:
+            t += f"🔄 *{outra}* pacote(s) que *NÃO pertencem à base* (recebidos por vocês, mas são de outra base) ➜ devolver até *{amanha:%d/%m}*\n"
+        if venc:
+            t += f"🔴 *{venc}* pacote(s) *VENCIDOS* (20+ dias na base) ➜ devolver *HOJE*\n"
+        if sete:
+            t += f"🟠 *{sete}* pacote(s) com *7+ dias na base* ➜ devolver até a data da coluna *\"Devolver até\"*, senão vão ser *extraviados*\n"
+        t += (f"\n📋 A lista com as AJs está na *planilha SLA + BACKLOG de vocês*, aba *🚨 DEVOLUÇÃO URGENTE*:\n{links[base]}\n\n"
+              "⚠️ *Pacote que não for devolvido no prazo vai gerar PERDA PARA A BASE* no Controle de Perdas, com desconto do valor do pacote.\n\n"
+              "🚫 *Não segurem em base pacotes que não pertencem a vocês.* Devolvam ao HUB na próxima expedição para seguirem para a "
+              "base correta: pacote parado em base errada vira *extravio*.\n\n"
+              "📦 Ao devolver, *bipem a saída* para o HUB: assim a devolução fica registrada e não é cobrada da base.\n\n"
+              "Qualquer dúvida, chamem aqui no grupo. Obrigada! 🙏")
+        wm.append([base, hoje.isoformat(), t])
+    wm.column_dimensions["C"].width = 120
+    wb.save(caminho)
+    return R
+
+
+def main():
+    svc = drive()
+    fid = achar(svc, NOME_PLANILHA)
+    if not fid:
+        sys.exit(f"planilha '{NOME_PLANILHA}' não existe na pasta do SLA (crie uma vazia; o robô só atualiza)")
+    e = express_api.Express(log=log)
+    tmp = Path(tempfile.mkdtemp(prefix="devol_"))
+    arq = os.environ.get("DEVOL_ARQUIVO") or exportar_em_base(e, tmp / "em_base.xlsx")   # DEVOL_ARQUIVO: teste com export já baixado
+    df = pd.read_excel(arq, sheet_name=0, dtype=str)
+    log(f"pacotes em base: {len(df)}")
+    perdas = perdas_lancadas(svc)
+    log(f"perdas lançadas (mês atual + anterior): {len(perdas)}")
+    A, B = classificar(df, perdas)
+    log(f"não pertence à base: {len(A)} · devolver: {len(B)} {B['Motivo'].str[:12].value_counts().to_dict()}")
+    ant = ler_abas(svc, fid, ["📋 CONTROLE", "📈 EVOLUÇÃO"])
+    ctrl = atualizar_controle(ant["📋 CONTROLE"], A, B, e)
+    evol = ant["📈 EVOLUÇÃO"]
+    lin = linha_evolucao(ctrl)
+    if len(evol) and "Data" in evol.columns:
+        evol = evol[evol["Data"] != lin["Data"]]   # 1 linha por dia (a última rodada do dia)
+    evol = pd.concat([evol, pd.DataFrame([lin])], ignore_index=True)
+    for c in evol.columns[2:]:
+        evol[c] = pd.to_numeric(evol[c], errors="coerce").fillna(0).astype(int)
+    log("evolução:", {k: v for k, v in lin.items() if k not in ("Data", "Hora")})
+    saida = tmp / "devolucao.xlsx"
+    montar_planilha(saida, A, B, ctrl, evol, links_bases(svc))
+    from googleapiclient.http import MediaFileUpload
+    svc.files().update(fileId=fid, media_body=MediaFileUpload(str(saida), mimetype=XLSX, resumable=True), supportsAllDrives=True).execute()
+    log("planilha de devolução atualizada")
+    for p in tmp.iterdir():
+        p.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    main()
