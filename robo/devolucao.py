@@ -108,7 +108,14 @@ def rastreio(e, wb):
 
 
 def eh_hub(site):
-    return bool(site) and "-W-" not in site   # bases: XX-W-...; HUB/centro de distribuição: GO-74, DF-..., etc.
+    # bases: XX-W-...; HUB/centro de distribuição: GO-74, DF-71... ("ANJUN" = sistema; nome chinês = ponto de teste da interceptação)
+    return bool(site) and site.isascii() and "-W-" not in site and site.upper() != "ANJUN"
+
+
+def chegou_no_hub(x):
+    """Bipe FÍSICO de chegada no HUB (não conta 'veículo bloqueado' do sistema nem marca de interceptação)."""
+    st = x.get("status") or ""
+    return eh_hub(x.get("siteName")) and any(k in st for k in ("chegou ao Centro", "desbloqueado", "unitizado", "recebido"))
 
 
 def situacao_rastreio(ev, base):
@@ -131,12 +138,77 @@ def situacao_rastreio(ev, base):
     dev = ev[i_dev]
     depois = ev[:i_dev]   # eventos mais novos que a devolução
     for x in reversed(depois):   # do mais antigo para o mais novo
-        if eh_hub(x.get("siteName")):
+        if chegou_no_hub(x):
             outra = next((y for y in depois if "recebido pelo ponto" in (y.get("status") or "") and y.get("siteName") != base), None)
             if outra:
                 return "🏠 Chegou na base correta", outra.get("dateTime", ""), f"{outra.get('siteName')}"
             return "📥 Recebido no HUB", x.get("dateTime", ""), f"{x.get('siteName')}: {(x.get('status') or '')[:60]}"
     return "🚚 Devolvido pela base · não chegou no HUB", dev.get("dateTime", ""), (dev.get("status") or "")[:90]
+
+
+LOGIN_RE = re.compile(r"(?:Digitalizar pessoas|Entregador)\[([^\]]+)\]")
+SAIDA = ("saiu de [", "devolvido ao centro", "saiu do centro de transbordo")
+
+
+def _marca_sistema(x, base):
+    """Evento que NÃO é movimento físico: interceptação lançada pelo sistema num 'ponto de teste' (nome chinês / sem ponto)."""
+    s, st = x.get("siteName"), (x.get("status") or "").lower()
+    return s != base and (not s or not s.isascii() or "intercept" in st)
+
+
+def conferir_na_base(ev, base):
+    """Rastreio -> (está fisicamente na base?, motivo se não, último login que mexeu na base, quando)."""
+    if not ev:
+        return True, "", "", ""   # sem rastreio: não dá para conferir, mantém na lista
+    fis = next((x for x in ev if not _marca_sistema(x, base)), None)
+    na_base = [x for x in ev if x.get("siteName") == base]
+    login, quando = "", ""
+    for x in na_base:
+        m = LOGIN_RE.search(x.get("status") or "")
+        if m:
+            login, quando = m.group(1).strip(), x.get("dateTime", "")
+            break
+    if fis is None:
+        return True, "", login, quando
+    st = fis.get("status") or ""
+    if fis.get("siteName") != base:
+        return False, f"rastreio: está em {fis.get('siteName')}", login, quando
+    if any(k in st for k in SAIDA):
+        return False, "rastreio: base já devolveu", login, quando
+    return True, "", login, quando
+
+
+def confirmar_lista(A, B, e):
+    """Confere no rastreio cada pacote da lista: tira quem não está mais na base e põe o último login."""
+    todos = pd.concat([A[["Número do Waybill", "Ponto de entrada"]], B[["Número do Waybill", "Ponto de entrada"]]]).drop_duplicates("Número do Waybill")
+    res = {}
+    def um(a):
+        return a[0], conferir_na_base(rastreio(e, a[0]), a[1])
+    with cf.ThreadPoolExecutor(max_workers=6) as ex:
+        for wb, r in ex.map(um, zip(todos["Número do Waybill"], todos["Ponto de entrada"])):
+            res[wb] = r
+    fora = pd.Series({wb: r[1] for wb, r in res.items() if not r[0]}, dtype=str)
+    log(f"conferência no rastreio: {len(res)} pacotes · {len(fora)} saíram (não estão mais na base) {fora.value_counts().head(5).to_dict()}")
+    def aplica(D):
+        D = D[~D["Número do Waybill"].isin(fora.index)].copy()
+        D["Último login"] = D["Número do Waybill"].map(lambda w: res.get(w, (0, 0, ""))[2])
+        D["Último movimento na base"] = D["Número do Waybill"].map(lambda w: res.get(w, (0, 0, "", ""))[3])
+        return D
+    return aplica(A), aplica(B)
+
+
+# ---- data de chegada na base (estadia atual), guardada dia a dia na aba 🗂 CHEGADA
+def datas_chegada(df, hist):
+    """Status 'Recebido no ponto' = a hora do status é a chegada. Em rota / anomalia: a hora do status muda a cada tentativa,
+    então vale a 1ª vez que o robô viu o pacote nessa base (aba 🗂 CHEGADA); pacote novo na lista = hora do status."""
+    chave = df["Número do Waybill"].astype(str) + "|" + df["Ponto de entrada"].fillna("")
+    h = {}
+    if len(hist) and {"AJ", "Base", "Chegou em"} <= set(hist.columns):
+        h = dict(zip(hist["AJ"].astype(str) + "|" + hist["Base"].astype(str), hist["Chegou em"].astype(str)))
+    st = df["hora do status mais recente"].fillna("")
+    receb = df["Status do Pacote"].eq("Recebido no ponto de entrega")
+    cheg = [s if r or not h.get(k) else h[k] for k, s, r in zip(chave, st, receb)]
+    return pd.Series(cheg, index=df.index)
 
 
 def _data_track(s):
@@ -150,7 +222,10 @@ def classificar(df, perdas):
     t = lambda c: pd.to_datetime(df[c], format="%d-%m-%Y %H:%M:%S", errors="coerce")
     df = df.copy()
     df["status_hora"] = t("hora do status mais recente")
-    df["Dias na base"] = (agora - df["status_hora"]).dt.days
+    if "Chegou na base em" not in df.columns:
+        df["Chegou na base em"] = df["hora do status mais recente"]
+    df["chegada"] = t("Chegou na base em").fillna(df["status_hora"])
+    df["Dias na base"] = (agora - df["chegada"]).dt.days
     df["UF"] = df["Ponto de entrada"].fillna("").str[:2]
     ult = df["Conteúdo da Última Rota"].fillna("")
     causa = df["Causa do problema"].fillna("")
@@ -177,7 +252,7 @@ def classificar(df, perdas):
     m[intercept.reindex(B.index)] = "INTERCEPTADO – PRIORIDADE – devolver hoje"
     B["Motivo"] = m
     B["Prioridade"] = m.map(lambda s: 1 if s.startswith("INTER") else 3 if s.startswith("VENC") else 4)
-    lim = (B["status_hora"] + pd.Timedelta(days=19)).dt.date
+    lim = (B["chegada"] + pd.Timedelta(days=19)).dt.date
     B["Devolver até"] = [min(lim2, max(amanha, x)).strftime("%d/%m/%Y") if pd.notna(x) else lim2.strftime("%d/%m/%Y") for x in lim]
     B.loc[B["Prioridade"].isin([1, 3]), "Devolver até"] = hoje.strftime("%d/%m/%Y")
     return A, B
@@ -232,7 +307,7 @@ def links_bases(svc):
 
 
 # ------------------------------------------------------------------ controle / histórico
-COLS_CTRL = ["AJ", "UF", "Base", "Motivo", "Prioridade", "Base correta (pré-entrega)", "Entrou na lista em", "Última vez na lista",
+COLS_CTRL = ["AJ", "UF", "Base", "Motivo", "Prioridade", "Base correta (pré-entrega)", "Último login", "Entrou na lista em", "Última vez na lista",
              "Dias na lista", "Situação", "Situação desde", "Detalhe do rastreio", "Cliente", "Valor declarado"]
 
 
@@ -243,13 +318,14 @@ def atualizar_controle(ctrl, A, B, e):
     lista = lista.sort_values("Prioridade").drop_duplicates("Número do Waybill")
     novo = pd.DataFrame({"AJ": lista["Número do Waybill"], "UF": lista["UF"], "Base": lista["Base"], "Motivo": lista["Motivo"],
                          "Prioridade": lista["Prioridade"].astype(str), "Base correta (pré-entrega)": lista["Ponto de Pré-entrega"],
+                         "Último login": lista.get("Último login", ""),
                          "Cliente": lista["Nome do Cliente Merchant"], "Valor declarado": lista["Valor declarado"]})
     ctrl = ctrl.reindex(columns=COLS_CTRL).fillna("") if len(ctrl) else pd.DataFrame(columns=COLS_CTRL)
     ctrl = ctrl.set_index("AJ")
     novo = novo.set_index("AJ")
     for aj, r in novo.iterrows():
         if aj in ctrl.index:
-            for c in ("UF", "Base", "Motivo", "Prioridade", "Base correta (pré-entrega)", "Cliente", "Valor declarado"):
+            for c in ("UF", "Base", "Motivo", "Prioridade", "Base correta (pré-entrega)", "Último login", "Cliente", "Valor declarado"):
                 ctrl.at[aj, c] = r[c]
         else:
             ctrl.loc[aj] = {**{c: "" for c in COLS_CTRL if c != "AJ"}, **r.to_dict(), "Entrou na lista em": hoje}
@@ -293,7 +369,7 @@ def linha_evolucao(ctrl):
 
 
 # ------------------------------------------------------------------ planilha
-def montar_planilha(caminho, A, B, ctrl, evol, links):
+def montar_planilha(caminho, A, B, ctrl, evol, links, chegada):
     from openpyxl import Workbook
     from openpyxl.chart import LineChart, Reference
     from openpyxl.styles import Alignment, Font, PatternFill
@@ -305,10 +381,11 @@ def montar_planilha(caminho, A, B, ctrl, evol, links):
     A2 = A.rename(columns={"Ponto de entrada": "Base que recebeu (entrada)", "Ponto de Pré-entrega": "Base correta (pré-entrega)",
                            "hora do status mais recente": "Último status em"})
     A2 = A2[["UF", "Base que recebeu (entrada)", "Número do Waybill", "Base correta (pré-entrega)", "Status do Pacote", "Último status em",
-             "Dias na base", "Conteúdo da Última Rota", "Nome do Cliente Merchant", "Cidade do destinatário", "Devolver até", "Motivo"]]
+             "Dias na base", "Último login", "Último movimento na base", "Conteúdo da Última Rota", "Nome do Cliente Merchant", "Cidade do destinatário", "Devolver até", "Motivo"]]
     A2 = A2.rename(columns={"Motivo": "Tratativa"}).sort_values(["UF", "Base que recebeu (entrada)"])
     B2 = B.rename(columns={"Ponto de entrada": "Base", "hora do status mais recente": "Último status em", "Motivo": "Motivo devolução"})
-    B2 = B2[["UF", "Base", "Prioridade", "Número do Waybill", "Status do Pacote", "Último status em", "Dias na base", "Motivo devolução",
+    B2 = B2[["UF", "Base", "Prioridade", "Número do Waybill", "Status do Pacote", "Último status em", "Dias na base", "Chegou na base em",
+             "Último login", "Último movimento na base", "Motivo devolução",
              "Conteúdo da Última Rota", "Descrição da causa do problema do pacote", "Nome do Cliente Merchant", "Cidade do destinatário",
              "Devolver até"]].sort_values(["UF", "Base", "Prioridade", "Dias na base"], ascending=[True, True, True, False])
 
@@ -347,6 +424,8 @@ def montar_planilha(caminho, A, B, ctrl, evol, links):
         f"   ⏳ Pendente na base · 🚚 Devolvido pela base (a caminho do HUB) · 🚨 COBRAR HUB (devolvido há {DIAS_COBRAR_HUB}+ dias sem chegar) ·",
         "   📥 Recebido no HUB · 🏠 Chegou na base correta · ✅ Entregue · ❔ Saiu da lista (ver rastreio)",
         "Perda já lançada no Controle de Perdas fica fora da lista (não cobra a base duas vezes).",
+        "DIAS NA BASE = desde a chegada na base (não zera a cada tentativa de entrega). Todo pacote da lista é conferido no rastreio:",
+        "   se não está mais fisicamente na base (já devolveu / está em outro lugar) sai da lista. 'Último login' = quem bipou o pacote por último na base.",
     ]
     for i, t in enumerate(aviso, 1):
         c = ws.cell(i, 1, t)
@@ -368,10 +447,12 @@ def montar_planilha(caminho, A, B, ctrl, evol, links):
         return w
 
     tabela("📊 RESUMO POR BASE", R, [5, 14, 16, 16, 14, 16, 18, 14, 20, 14])
-    tabela("🚨 COBRAR HUB", ctrl[s.str.startswith(("🚨", "🚚"))].sort_values(["Situação", "Situação desde"]), [20, 5, 13, 40, 9, 16, 14, 14, 9, 40, 14, 60, 34, 12])
-    tabela("🔄 NÃO PERTENCE À BASE", A2, [5, 22, 20, 22, 22, 19, 10, 55, 40, 18, 13, 40])
-    tabela("⏰ DEVOLVER (PRAZO)", B2, [5, 13, 10, 20, 22, 19, 10, 42, 55, 30, 40, 18, 13])
-    tabela("📋 CONTROLE", ctrl.sort_values(["Situação", "UF", "Base"]), [20, 5, 13, 40, 9, 16, 14, 14, 9, 40, 14, 60, 34, 12])
+    tabela("🚨 COBRAR HUB", ctrl[s.str.startswith(("🚨", "🚚"))].sort_values(["Situação", "Situação desde"]), [20, 5, 13, 40, 9, 16, 20, 14, 14, 9, 40, 14, 60, 34, 12])
+    tabela("🔄 NÃO PERTENCE À BASE", A2, [5, 22, 20, 22, 22, 19, 10, 20, 19, 55, 40, 18, 13, 40])
+    tabela("⏰ DEVOLVER (PRAZO)", B2, [5, 13, 10, 20, 22, 19, 10, 19, 20, 19, 42, 55, 30, 40, 18, 13])
+    tabela("📋 CONTROLE", ctrl.sort_values(["Situação", "UF", "Base"]), [20, 5, 13, 40, 9, 16, 20, 14, 14, 9, 40, 14, 60, 34, 12])
+    w = tabela("🗂 CHEGADA", chegada, [20, 13, 20])
+    w.sheet_state = "hidden"   # memória do robô: 1ª vez que viu o pacote em cada base
     we = tabela("📈 EVOLUÇÃO", evol, [12, 7] + [14] * (len(evol.columns) - 2))
     if len(evol) >= 2:
         ch = LineChart()
@@ -424,9 +505,11 @@ def main():
     arq = os.environ.get("DEVOL_ARQUIVO") or exportar_em_base(e, tmp / "em_base.xlsx")   # DEVOL_ARQUIVO: teste com export já baixado
     df = pd.read_excel(arq, sheet_name=0, dtype=str)
     log(f"pacotes em base: {len(df)}")
-    ant = ler_abas(svc, fid, ["📋 CONTROLE", "📈 EVOLUÇÃO"])
+    ant = ler_abas(svc, fid, ["📋 CONTROLE", "📈 EVOLUÇÃO", "🗂 CHEGADA"])
+    if os.environ.get("DEVOL_CHEGADA_BOOT"):   # semente da memória de chegada (levantada pelo rastreio)
+        ant["🗂 CHEGADA"] = pd.read_csv(os.environ["DEVOL_CHEGADA_BOOT"], dtype=str).fillna("")
     if os.environ.get("DEVOL_RESET") == "1":   # recomeça o controle do zero (ex.: rodada que gravou dado errado)
-        ant = {k: pd.DataFrame() for k in ant}
+        ant = {k: (v if k == "🗂 CHEGADA" else pd.DataFrame()) for k, v in ant.items()}
     # trava: exportação muito menor que a da última rodada = arquivo errado/incompleto -> não grava nada
     ev_ant = ant["📈 EVOLUÇÃO"]
     if len(df) < 5000 or (len(ev_ant) and "Total em base (export)" in ev_ant.columns
@@ -434,7 +517,13 @@ def main():
         sys.exit(f"exportação com só {len(df)} pacotes (muito menor que o normal): NADA foi gravado. Rode de novo.")
     perdas = perdas_lancadas(svc)
     log(f"perdas lançadas (mês atual + anterior): {len(perdas)}")
+    em_base = df["Status do Pacote"].isin(["Recebido no ponto de entrega", "Em rota de entrega", "Pedido com anomalia"]) & df["Ponto de entrada"].fillna("").str[:2].isin(UFS)
+    df["Chegou na base em"] = datas_chegada(df, ant["🗂 CHEGADA"])
+    chegada = pd.DataFrame({"AJ": df.loc[em_base, "Número do Waybill"], "Base": df.loc[em_base, "Ponto de entrada"],
+                            "Chegou em": df.loc[em_base, "Chegou na base em"]})
     A, B = classificar(df, perdas)
+    log(f"pela regra: não pertence à base {len(A)} · devolver {len(B)}")
+    A, B = confirmar_lista(A, B, e)
     log(f"não pertence à base: {len(A)} · devolver: {len(B)} {B['Motivo'].str[:12].value_counts().to_dict()}")
     ctrl = atualizar_controle(ant["📋 CONTROLE"], A, B, e)
     evol = ant["📈 EVOLUÇÃO"]
@@ -446,8 +535,9 @@ def main():
     for c in evol.columns[2:]:
         evol[c] = pd.to_numeric(evol[c], errors="coerce").fillna(0).astype(int)
     log("evolução:", {k: v for k, v in lin.items() if k not in ("Data", "Hora")})
+    svc = drive()   # conexão nova: a antiga cai durante os minutos de rastreio
     saida = tmp / "devolucao.xlsx"
-    montar_planilha(saida, A, B, ctrl, evol, links_bases(svc))
+    montar_planilha(saida, A, B, ctrl, evol, links_bases(svc), chegada)
     from googleapiclient.http import MediaFileUpload
     svc.files().update(fileId=fid, media_body=MediaFileUpload(str(saida), mimetype=XLSX, resumable=True), supportsAllDrives=True).execute()
     log("planilha de devolução atualizada")
