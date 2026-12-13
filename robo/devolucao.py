@@ -41,7 +41,7 @@ UFS = os.environ.get("UFS_DEVOLUCAO", "GO DF TO MS MT AC RO").split()
 DIAS_CRIACAO = int(os.environ.get("DIAS_CRIACAO_DEVOLUCAO", "75"))
 STATUS_EM_BASE = [8, 9, 11]   # Recebido no ponto de entrega / Em rota de entrega / Pedido com anomalia
 DIAS_COBRAR_HUB = 2           # devolvido pela base há 2+ dias sem bipe de chegada no HUB -> cobrar o HUB
-FINAIS = ("✅ Entregue", "📥 Recebido no HUB", "🏠 Chegou na base correta")
+FINAIS = ("✅ Entregue", "📥 Recebido no HUB", "🏠 Chegou na base correta", "🔁 Pré-entrega mudou")
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 PLANILHA = "application/vnd.google-apps.spreadsheet"
 
@@ -311,7 +311,7 @@ COLS_CTRL = ["AJ", "UF", "Base", "Motivo", "Prioridade", "Base correta (pré-ent
              "Dias na lista", "Situação", "Situação desde", "Detalhe do rastreio", "Cliente", "Valor declarado"]
 
 
-def atualizar_controle(ctrl, A, B, e):
+def atualizar_controle(ctrl, A, B, e, df=None):
     hoje = dt.date.today().strftime("%d/%m/%Y")
     lista = pd.concat([
         A.assign(Base=A["Ponto de entrada"]), B.assign(Base=B["Ponto de entrada"])])
@@ -321,6 +321,7 @@ def atualizar_controle(ctrl, A, B, e):
                          "Último login": lista.get("Último login", ""),
                          "Cliente": lista["Nome do Cliente Merchant"], "Valor declarado": lista["Valor declarado"]})
     ctrl = ctrl.reindex(columns=COLS_CTRL).fillna("") if len(ctrl) else pd.DataFrame(columns=COLS_CTRL)
+    ctrl["Situação"] = ctrl["Situação"].astype(str).str.replace("🔁 Base trocou a pré-entrega para ela", "🔁 Pré-entrega mudou para esta base", regex=False)
     ctrl = ctrl.set_index("AJ")
     novo = novo.set_index("AJ")
     for aj, r in novo.iterrows():
@@ -340,9 +341,23 @@ def atualizar_controle(ctrl, A, B, e):
 
     def um(aj):
         return aj, rastreio(e, aj)
+    # como está o pacote no export de hoje (quem continua em base mas saiu da lista porque a PRÉ-ENTREGA mudou)
+    mapa = {}
+    if df is not None:
+        m = df[df["Status do Pacote"].isin(["Recebido no ponto de entrega", "Em rota de entrega", "Pedido com anomalia"])]
+        mapa = dict(zip(m["Número do Waybill"], zip(m["Ponto de entrada"].fillna(""), m["Ponto de Pré-entrega"].fillna(""))))
     with cf.ThreadPoolExecutor(max_workers=6) as ex:
         for aj, ev in ex.map(um, fora):
-            sit, quando, det = situacao_rastreio(ev, ctrl.at[aj, "Base"])
+            base = ctrl.at[aj, "Base"]
+            sit, quando, det = situacao_rastreio(ev, base)
+            if sit.startswith("❔") and aj in mapa:
+                ent, pre = mapa[aj]
+                antes = str(ctrl.at[aj, "Base correta (pré-entrega)"])
+                if ent == base and pre == base and antes and antes != base:
+                    sit = "🔁 Pré-entrega mudou para esta base (era da " + antes + ")"
+                elif ent and ent != base and "-W-" in ent:
+                    sit = "🏠 Chegou na base correta"
+                    det = f"{ent} (pré-entrega {pre})"
             q = _data_track(quando)
             if sit.startswith("🚚") and pd.notna(q) and (pd.Timestamp.now() - q).days >= DIAS_COBRAR_HUB:
                 sit = "🚨 COBRAR HUB · devolvido pela base e não chegou"
@@ -365,7 +380,8 @@ def linha_evolucao(ctrl):
             "Vencidos 20+": int(mot.str.startswith("VENC").sum()), "7+ dias / avariado": int(mot.str.startswith(("7+", "Avariado")).sum()),
             "Devolvidos · a caminho do HUB": int(s.str.startswith("🚚").sum()), "🚨 Cobrar HUB": int(s.str.startswith("🚨").sum()),
             "Recebidos no HUB": int(s.str.startswith("📥").sum()), "Chegaram na base correta": int(s.str.startswith("🏠").sum()),
-            "Entregues": int(s.str.startswith("✅").sum()), "Total já listado": len(ctrl)}
+            "Entregues": int(s.str.startswith("✅").sum()), "Pré-entrega mudou p/ a base": int(s.str.startswith("🔁").sum()),
+            "Total já listado": len(ctrl)}
 
 
 # ------------------------------------------------------------------ planilha
@@ -400,6 +416,7 @@ def montar_planilha(caminho, A, B, ctrl, evol, links, chegada):
         "Devolvidos · a caminho do HUB": ctrl[s.str.startswith("🚚")].groupby("Base").size(),
         "🚨 Cobrar HUB": ctrl[s.str.startswith("🚨")].groupby("Base").size(),
         "Recebidos no HUB / base correta": ctrl[s.str.startswith(("📥", "🏠"))].groupby("Base").size(),
+        "🔁 Pré-entrega mudou": ctrl[s.str.startswith("🔁")].groupby("Base").size(),
     }).fillna(0).astype(int)
     R["Pendentes na base"] = R.iloc[:, :4].sum(axis=1)
     R = R.sort_values(["Pendentes na base", "🚨 Cobrar HUB"], ascending=False)
@@ -423,6 +440,7 @@ def montar_planilha(caminho, A, B, ctrl, evol, links, chegada):
         "ACOMPANHAMENTO (aba 📋 CONTROLE): todo pacote que entrou na lista fica no histórico e o rastreio é consultado todo dia:",
         f"   ⏳ Pendente na base · 🚚 Devolvido pela base (a caminho do HUB) · 🚨 COBRAR HUB (devolvido há {DIAS_COBRAR_HUB}+ dias sem chegar) ·",
         "   📥 Recebido no HUB · 🏠 Chegou na base correta · ✅ Entregue · ❔ Saiu da lista (ver rastreio)",
+        "   🔁 Pré-entrega mudou para esta base: era de outra base e o sistema passou o pacote para a base que está com ele (redistribuição ou troca manual)",
         "Perda já lançada no Controle de Perdas fica fora da lista (não cobra a base duas vezes).",
         "DIAS NA BASE = desde a chegada na base (não zera a cada tentativa de entrega). Todo pacote da lista é conferido no rastreio:",
         "   se não está mais fisicamente na base (já devolveu / está em outro lugar) sai da lista. 'Último login' = quem bipou o pacote por último na base.",
@@ -525,13 +543,14 @@ def main():
     log(f"pela regra: não pertence à base {len(A)} · devolver {len(B)}")
     A, B = confirmar_lista(A, B, e)
     log(f"não pertence à base: {len(A)} · devolver: {len(B)} {B['Motivo'].str[:12].value_counts().to_dict()}")
-    ctrl = atualizar_controle(ant["📋 CONTROLE"], A, B, e)
+    ctrl = atualizar_controle(ant["📋 CONTROLE"], A, B, e, df)
     evol = ant["📈 EVOLUÇÃO"]
     lin = linha_evolucao(ctrl)
     lin["Total em base (export)"] = len(df)
     if len(evol) and "Data" in evol.columns:
         evol = evol[evol["Data"] != lin["Data"]]   # 1 linha por dia (a última rodada do dia)
     evol = pd.concat([evol, pd.DataFrame([lin])], ignore_index=True)
+    evol = evol.drop(columns=["Base trocou a pré-entrega"], errors="ignore")   # nome antigo (13/12)
     for c in evol.columns[2:]:
         evol[c] = pd.to_numeric(evol[c], errors="coerce").fillna(0).astype(int)
     log("evolução:", {k: v for k, v in lin.items() if k not in ("Data", "Hora")})
