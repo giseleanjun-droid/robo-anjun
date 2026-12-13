@@ -3,16 +3,20 @@ name: Devolucao das bases
 # Monitor de devolução (robo/devolucao.py): exporta do Express os pacotes em base, monta a lista do dia
 # (interceptados, base errada, vencidos, 7+ dias), rastreia quem saiu da lista (devolvido x recebido no HUB)
 # e grava a planilha PRIVADA "Devolução de pacotes - bases". Depois o robo-whatsapp grava a aba de cada base
-# (05:20/06:05) e manda o aviso nos grupos (08:30).
+# (05:20/06:05) e manda o aviso nos grupos (05:45; reforço 08:30).
 on:
   schedule:
-    - cron: "15 7 * * *"     # 04:15 Brasília
-    - cron: "40 8 * * *"     # 05:40 (reforço: o agendador do GitHub às vezes pula; 1 linha por dia na evolução)
+    - cron: "12 7 * * *"     # 04:12 Brasília
+    - cron: "40 8 * * *"     # 05:40 reforço: só roda se a das 04:12 não deu certo (o agendador do GitHub às vezes atrasa/pula)
   workflow_dispatch:
     inputs:
       ufs:
         description: "UFs separadas por espaço"
         default: "GO DF TO MS MT AC RO"
+
+permissions:
+  contents: read
+  actions: read
 
 concurrency:
   group: devolucao
@@ -28,14 +32,28 @@ jobs:
       DRIVE_TOKEN: /tmp/segredos/token_drive.json
       MANAGE_SESSAO: /tmp/segredos/MANAGE.json
     steps:
+      - name: Já rodou hoje? (reforço não repete)
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          hoje=$(date -d "$(TZ=America/Sao_Paulo date +%F) 03:00" -u +%FT%TZ)
+          n=$(gh run list -R "$GITHUB_REPOSITORY" --workflow devolucao.yml --status success --limit 10 --json createdAt \
+              -q "[.[] | select(.createdAt >= \"$hoje\")] | length")
+          echo "rodadas com sucesso hoje: $n"
+          if [ "$n" -gt 0 ]; then echo "JA_RODOU=1" >> "$GITHUB_ENV"; fi
       - uses: actions/checkout@v4
+        if: env.JA_RODOU != '1'
       - uses: actions/setup-python@v5
+        if: env.JA_RODOU != '1'
         with:
           python-version: "3.12"
           cache: pip
       - name: Instalar bibliotecas
+        if: env.JA_RODOU != '1'
         run: pip install -r requirements.txt
       - name: Preparar segredos
+        if: env.JA_RODOU != '1'
         env:
           DRIVE_TOKEN_JSON: ${{ secrets.DRIVE_TOKEN_JSON }}
           MANAGE_JSON: ${{ secrets.MANAGE_JSON }}
@@ -46,6 +64,7 @@ jobs:
           chmod 600 /tmp/segredos/*
           test -s /tmp/segredos/MANAGE.json || { echo "Segredo MANAGE_JSON vazio: rode HUB\\atualizar_sessao_manage.bat"; exit 1; }
       - name: Monitor de devolução
+        if: env.JA_RODOU != '1'
         working-directory: robo
         run: python -u devolucao.py
       - name: Apagar segredos
