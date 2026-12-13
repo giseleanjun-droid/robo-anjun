@@ -385,7 +385,7 @@ def linha_evolucao(ctrl):
 
 
 # ------------------------------------------------------------------ planilha
-def montar_planilha(caminho, A, B, ctrl, evol, links, chegada):
+def montar_planilha(caminho, A, B, ctrl, evol, links, chegada, evuf=None):
     from openpyxl import Workbook
     from openpyxl.chart import LineChart, Reference
     from openpyxl.styles import Alignment, Font, PatternFill
@@ -469,6 +469,8 @@ def montar_planilha(caminho, A, B, ctrl, evol, links, chegada):
     tabela("🔄 NÃO PERTENCE À BASE", A2, [5, 22, 20, 22, 22, 19, 10, 20, 19, 55, 40, 18, 13, 40])
     tabela("⏰ DEVOLVER (PRAZO)", B2, [5, 13, 10, 20, 22, 19, 10, 19, 20, 19, 42, 55, 30, 40, 18, 13])
     tabela("📋 CONTROLE", ctrl.sort_values(["Situação", "UF", "Base"]), [20, 5, 13, 40, 9, 16, 20, 14, 14, 9, 40, 14, 60, 34, 12])
+    if evuf is not None and len(evuf):
+        tabela("📈 EVOLUÇÃO UF", evuf, [12, 7, 5] + [14] * (len(evuf.columns) - 3))
     w = tabela("🗂 CHEGADA", chegada, [20, 13, 20])
     w.sheet_state = "hidden"   # memória do robô: 1ª vez que viu o pacote em cada base
     we = tabela("📈 EVOLUÇÃO", evol, [12, 7] + [14] * (len(evol.columns) - 2))
@@ -523,7 +525,7 @@ def main():
     arq = os.environ.get("DEVOL_ARQUIVO") or exportar_em_base(e, tmp / "em_base.xlsx")   # DEVOL_ARQUIVO: teste com export já baixado
     df = pd.read_excel(arq, sheet_name=0, dtype=str)
     log(f"pacotes em base: {len(df)}")
-    ant = ler_abas(svc, fid, ["📋 CONTROLE", "📈 EVOLUÇÃO", "🗂 CHEGADA"])
+    ant = ler_abas(svc, fid, ["📋 CONTROLE", "📈 EVOLUÇÃO", "🗂 CHEGADA", "📈 EVOLUÇÃO UF"])
     if os.environ.get("DEVOL_CHEGADA_BOOT"):   # semente da memória de chegada (levantada pelo rastreio)
         ant["🗂 CHEGADA"] = pd.read_csv(os.environ["DEVOL_CHEGADA_BOOT"], dtype=str).fillna("")
     if os.environ.get("DEVOL_RESET") == "1":   # recomeça o controle do zero (ex.: rodada que gravou dado errado)
@@ -554,9 +556,20 @@ def main():
     for c in evol.columns[2:]:
         evol[c] = pd.to_numeric(evol[c], errors="coerce").fillna(0).astype(int)
     log("evolução:", {k: v for k, v in lin.items() if k not in ("Data", "Hora")})
+    # evolução por estado (filtro de UF da dash): 1 linha por dia e UF
+    evuf = ant["📈 EVOLUÇÃO UF"]
+    if len(evuf) and "Data" in evuf.columns:
+        evuf = evuf[evuf["Data"] != lin["Data"]]
+    linhas = []
+    for uf in sorted(set(ctrl["UF"].astype(str)) - {""}):
+        l = linha_evolucao(ctrl[ctrl["UF"].astype(str) == uf])
+        linhas.append({"Data": l["Data"], "Hora": l["Hora"], "UF": uf, **{k: v for k, v in l.items() if k not in ("Data", "Hora")}})
+    evuf = pd.concat([evuf, pd.DataFrame(linhas)], ignore_index=True)
+    for c in evuf.columns[3:]:
+        evuf[c] = pd.to_numeric(evuf[c], errors="coerce").fillna(0).astype(int)
     svc = drive()   # conexão nova: a antiga cai durante os minutos de rastreio
     saida = tmp / "devolucao.xlsx"
-    montar_planilha(saida, A, B, ctrl, evol, links_bases(svc), chegada)
+    montar_planilha(saida, A, B, ctrl, evol, links_bases(svc), chegada, evuf)
     from googleapiclient.http import MediaFileUpload
     svc.files().update(fileId=fid, media_body=MediaFileUpload(str(saida), mimetype=XLSX, resumable=True), supportsAllDrives=True).execute()
     log("planilha de devolução atualizada")
