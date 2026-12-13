@@ -44,7 +44,7 @@ jobs:
           printf '%s' "$DRIVE_TOKEN_JSON" > /tmp/segredos/token_drive.json
           printf '%s' "$MANAGE_JSON" > /tmp/segredos/MANAGE.json
           chmod 600 /tmp/segredos/*
-          test -s /tmp/segredos/MANAGE.json || { echo "Segredo MANAGE_JSON vazio: rode o atualizar_sessao.bat"; exit 1; }
+          test -s /tmp/segredos/MANAGE.json || { echo "Segredo MANAGE_JSON vazio: rode HUB\\atualizar_sessao_manage.bat"; exit 1; }
       - name: Monitor de devolução
         working-directory: robo
         run: python -u devolucao.py
