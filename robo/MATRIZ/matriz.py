@@ -499,7 +499,7 @@ def aba_whatsapp(wb, msgs, carimbo):
 
 def aba_evolucao(wb, msgs, carimbo):
     ws = wb.create_sheet("📈 EVOLUÇÃO")
-    _titulo(ws, "📈 EVOLUÇÃO DO DIA — o robô envia depois das rodadas das 14h18, 19h11 e 23h23", carimbo)
+    _titulo(ws, "📈 EVOLUÇÃO DO DIA — o robô envia depois das rodadas das 14h08, 18h08 e 22h08 (~15h, ~19h, ~23h)", carimbo)
     out = pd.DataFrame(msgs, columns=["UF", "BASE", "MENSAGEM (COPIAR)", "SLA ANJUN HOJE", "SLA BASE HOJE", "ATRASADOS", "BACKLOG"])
     _escrever(ws, out, cor="2563EB", formatos={"SLA ANJUN HOJE": F_PCT, "SLA BASE HOJE": F_PCT}, larguras={"MENSAGEM (COPIAR)": 70})
     j = list(out.columns).index("MENSAGEM (COPIAR)") + 1

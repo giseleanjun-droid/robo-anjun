@@ -12,7 +12,7 @@ on:
         description: "SLA BACKLOG (completa) ou so BACKLOG"
         default: "SLA BACKLOG"
       rodada:
-        description: "04h17 (manha: foto do dia), 14h18, 19h11 ou 23h23 (evolucao). Vazio = rodada manual"
+        description: "04h17 (manha: foto do dia), 14h08, 18h08 ou 22h08 (evolucao). Vazio = rodada manual"
         default: ""
 
 concurrency:
