@@ -22,6 +22,7 @@ import os
 import pickle
 import sys
 import tempfile
+import time
 import datetime as dt
 from pathlib import Path
 from urllib.parse import quote
@@ -472,12 +473,22 @@ def publicar(svc, sessao, pasta, enviar, completo, log=print, srm=None, express=
         log(f"   [MATRIZ] produtos: não colocados na mensagem ({e})")
 
     # planilhas das bases (criadas pela Gisele com o CriarPlanilhasBases.gs): links + dados para o robô público
+    # (15/12: depois de ~55 min de rodada a conexão com o Drive caiu - "Broken pipe" - e a evolução saiu SEM o link;
+    #  agora reconecta com as mesmas credenciais e tenta de novo)
     links, id_dados = {}, None
-    try:
-        links, id_dados = planilhas_das_bases(svc, pasta)
-        log(f"   [MATRIZ] planilhas das bases: {len(links)} encontradas")
-    except Exception as e:
-        log(f"   [MATRIZ] pasta das planilhas das bases não lida ({e})")
+    for tentativa in range(4):
+        try:
+            links, id_dados = planilhas_das_bases(svc, pasta)
+            log(f"   [MATRIZ] planilhas das bases: {len(links)} encontradas")
+            break
+        except Exception as e:
+            log(f"   [MATRIZ] pasta das planilhas das bases não lida (tentativa {tentativa + 1}/4: {e})")
+            time.sleep(10 * (tentativa + 1))
+            try:
+                from googleapiclient.discovery import build
+                svc = build("drive", "v3", credentials=svc._http.credentials, cache_discovery=False)
+            except Exception as e2:
+                log(f"   [MATRIZ] reconexão com o Drive falhou ({e2})")
 
     # só a rodada completa (04h) tira a foto do dia: o "melhorou/piorou" compara 04h com 04h
     tmp = Path(tempfile.gettempdir()) / "MATRIZ_SLA_BACKLOG.xlsx"
