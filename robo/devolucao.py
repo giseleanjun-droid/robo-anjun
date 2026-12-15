@@ -273,13 +273,23 @@ def achar(svc, nome, pasta=PASTA_SLA, mime=PLANILHA):
 
 
 def exportar_xlsx(svc, fid):
+    """Baixa a planilha como xlsx. A conexão do Drive cai depois de minutos parada (exportação do Express):
+    em erro, abre conexão nova e tenta de novo (15/12 a devolução falhou o dia todo por "Broken pipe" aqui)."""
     from googleapiclient.http import MediaIoBaseDownload
-    buf = io.BytesIO()
-    dl = MediaIoBaseDownload(buf, svc.files().export_media(fileId=fid, mimeType=XLSX))
-    feito = False
-    while not feito:
-        _, feito = dl.next_chunk()
-    return buf.getvalue()
+    for tentativa in range(4):
+        try:
+            buf = io.BytesIO()
+            dl = MediaIoBaseDownload(buf, svc.files().export_media(fileId=fid, mimeType=XLSX))
+            feito = False
+            while not feito:
+                _, feito = dl.next_chunk()
+            return buf.getvalue()
+        except Exception as e:
+            if tentativa == 3:
+                raise
+            print(f"download da planilha falhou ({e}); conexão nova e tentando de novo")
+            time.sleep(10 * (tentativa + 1))
+            svc = drive()
 
 
 def ler_abas(svc, fid, nomes):
@@ -525,6 +535,7 @@ def main():
     arq = os.environ.get("DEVOL_ARQUIVO") or exportar_em_base(e, tmp / "em_base.xlsx")   # DEVOL_ARQUIVO: teste com export já baixado
     df = pd.read_excel(arq, sheet_name=0, dtype=str)
     log(f"pacotes em base: {len(df)}")
+    svc = drive()   # conexão nova: a de antes da exportação do Express (~15 min) já caiu
     ant = ler_abas(svc, fid, ["📋 CONTROLE", "📈 EVOLUÇÃO", "🗂 CHEGADA", "📈 EVOLUÇÃO UF"])
     if os.environ.get("DEVOL_CHEGADA_BOOT"):   # semente da memória de chegada (levantada pelo rastreio)
         ant["🗂 CHEGADA"] = pd.read_csv(os.environ["DEVOL_CHEGADA_BOOT"], dtype=str).fillna("")
