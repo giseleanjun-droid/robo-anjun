@@ -76,6 +76,32 @@ def _para_numero(s):
     return conv.astype(object).where(conv.notna(), s)
 
 
+DIA_CORTE = 16   # 2ª planilha: prazo do dia 16 em diante
+
+
+def dividir_bd(df, limite=LIMITE_CELULAS * FOLGA):
+    """
+    17/12: o DF passa de 10 milhões de células no meio do mês (484 mil linhas no dia 17, +15 mil/dia).
+    Se o BD (já enxuto) não cabe numa planilha, divide pelo PRAZO ("Horário em que deve ser entregue"):
+      parte 1 = prazo até o dia 15 do mês (e o que for de outro mês / sem prazo)
+      parte 2 = prazo do dia 16 em diante
+    Cada pacote fica em UMA planilha só (a dash soma as duas sem contar duas vezes).
+    Devolve [df] (cabe) ou [parte1, parte2].
+    """
+    if (len(df) + 1) * max(len(df.columns), 1) <= limite:
+        return [df]
+    col = next((c for c in df.columns if _norm(c) == _norm("Horário em que deve ser entregue")), None)
+    if col is None:
+        return [df]
+    prazo = pd.to_datetime(df[col], errors="coerce")
+    ym = (prazo.dt.year * 100 + prazo.dt.month).dropna()
+    if ym.empty:
+        return [df]
+    alvo = int(ym.mode()[0])   # o mês do BD (o mais comum)
+    p2 = ((prazo.dt.year * 100 + prazo.dt.month) == alvo) & (prazo.dt.day >= DIA_CORTE)
+    return [df[~p2].reset_index(drop=True), df[p2].reset_index(drop=True)]
+
+
 def enxugar_bd(df):
     """
     Devolve (df_enxuto, resumo). Mantém o nome original de cada coluna.

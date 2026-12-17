@@ -260,11 +260,27 @@ def fontes_mensais(svc, pasta_sla):
         if not m or not 1 <= int(m.group(1)) <= 12:
             continue
         mes = int(m.group(1))
+        grupos = {}   # BD_DF e BD_DF_2 (17/12: estado grande dividido pelo prazo) = o mesmo estado
         for f in _filhos(svc, p["id"], f"and mimeType = '{PLANILHA_MIME}'"):
-            u = re.search(r"BD[_ -]?([A-Z]{2})\s*$", f["name"])
+            u = re.search(r"BD[_ -]?([A-Z]{2})(_2)?\s*$", f["name"])
             if u:
-                out.append((ano, mes, u.group(1), f["id"], f["modifiedTime"]))
+                grupos.setdefault(u.group(1), []).append((bool(u.group(2)), f["id"], f["modifiedTime"]))
+        for uf, fs in grupos.items():
+            fs.sort()
+            out.append((ano, mes, uf, "+".join(x[1] for x in fs), "+".join(x[2] for x in fs)))
     return out
+
+
+def ler_varias(sessao, ids):
+    """'id1+id2' -> as planilhas empilhadas (a 2ª parte de um estado dividido vem junto)."""
+    dfs = []
+    for i in [x for x in str(ids).split("+") if x]:
+        try:
+            dfs.append(ler_planilha(sessao, i))
+        except pd.errors.EmptyDataError:   # BD_<UF>_2 recém-criado, sem nada
+            pass
+    dfs = [d for d in dfs if len(d)]
+    return pd.concat(dfs, ignore_index=True) if len(dfs) > 1 else (dfs[0] if dfs else pd.DataFrame())
 
 
 def _achar(svc, pasta, nome):
@@ -599,17 +615,20 @@ def atualizar(svc, sessao, pasta_sla, enviar, atuais=None, log=print):
             continue
         log(f"   [EVOLUCAO] {MESES[mes - 1]} {uf} (pasta do mes)")
         try:
-            novos.append(resumos(ler_planilha(sessao, fid), ano, mes, uf, fonte))
+            novos.append(resumos(ler_varias(sessao, fid), ano, mes, uf, fonte))
         except Exception as e:
             log(f"   [EVOLUCAO] [AVISO] {MESES[mes - 1]} {uf}: nao consegui ler ({e})")
     # mes atual: resumos ja calculados pelo robo (atuais) ou lidos dos BD_<UF> da raiz
     if atuais:
         novos.extend(atuais)
     else:
+        grupos = {}
         for f in _filhos(svc, pasta_sla, f"and mimeType = '{PLANILHA_MIME}'"):
-            u = re.fullmatch(r"BD_([A-Z]{2})", f["name"].strip())
+            u = re.fullmatch(r"BD_([A-Z]{2})(_2)?", f["name"].strip())
             if u:
-                novos.append(resumos(ler_planilha(sessao, f["id"]), hoje.year, hoje.month, u.group(1), "atual"))
+                grupos.setdefault(u.group(1), []).append(f["id"])
+        for uf, ids in grupos.items():
+            novos.append(resumos(ler_varias(sessao, "+".join(ids)), hoje.year, hoje.month, uf, "atual"))
     try:
         novos.extend(perdas_novas(svc, sessao, cache, log))
     except Exception as e:

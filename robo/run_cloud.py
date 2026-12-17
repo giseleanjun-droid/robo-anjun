@@ -38,8 +38,8 @@ sys.path.insert(0, str(BASE))
 from API.srm_api import (SRM, SessaoExpirada, ErroSRM, TEMPO_ESTIMADO_ENTREGA, TEMPO_ENTRADA_PONTO,
                          STATUS_BACKLOG, exportar_periodo)
 from API.express_api import Express, SessaoExpirada as SessaoExpiradaExpress
-from FUNCTIONS.enxugar import enxugar_bd
-from drive_api import atualizar_planilha
+from FUNCTIONS.enxugar import dividir_bd, enxugar_bd
+from drive_api import atualizar_planilha, planilha_existe
 import evolucao_mensal
 try:   # matriz única SLA + Backlog (se faltar algo, o robô segue igual, só sem a matriz)
     import matriz_nuvem
@@ -230,8 +230,23 @@ def sla(srm, grupo):
             matriz_nuvem.coletar("SLA", uf, bruto, log)
         df, resumo = enxugar_bd(bruto)
         log(f"SLA {uf}: {resumo}")
-        gravar(df, PASTA_SLA, f"BD_{uf}")
-        log(f"OK SLA {uf}: {fmt(len(df))} linhas")
+        partes_bd = dividir_bd(df)
+        if len(partes_bd) == 2 and not planilha_existe(PASTA_SLA, f"BD_{uf}_2"):
+            # a dash de SLA cria o BD_<UF>_2 (DF e GO) na próxima atualização dela; até lá, uma planilha só
+            log(f"   [AVISO] SLA {uf}: precisava dividir, mas BD_{uf}_2 ainda não existe na pasta - gravando numa só")
+            partes_bd = [df]
+        if len(partes_bd) == 1:
+            gravar(df, PASTA_SLA, f"BD_{uf}")
+            log(f"OK SLA {uf}: {fmt(len(df))} linhas")
+            # se o mês passado tinha 2ª planilha, ela fica só com o cabeçalho (a dash ignora planilha vazia)
+            if planilha_existe(PASTA_SLA, f"BD_{uf}_2"):
+                gravar(df.head(0), PASTA_SLA, f"BD_{uf}_2")
+        else:
+            p1, p2 = partes_bd
+            gravar(p1, PASTA_SLA, f"BD_{uf}")
+            gravar(p2, PASTA_SLA, f"BD_{uf}_2")   # precisa existir: a conta de serviço não cria arquivo
+            log(f"OK SLA {uf}: {fmt(len(df))} linhas em 2 planilhas · BD_{uf} (prazo até dia 15) {fmt(len(p1))}"
+                f" · BD_{uf}_2 (dia 16 em diante) {fmt(len(p2))}")
     log(f"SLA {rotulo}: {time.time() - t0:.0f}s")
 
 

@@ -37,9 +37,9 @@ def planilhas_do_mes(mes):
         return None, {}
     out = {}
     for f in ev._filhos(svc, pasta["id"], f"and mimeType = '{ev.PLANILHA_MIME}'"):
-        u = re.search(r"BD[_ -]?([A-Z]{2})\s*$", f["name"])
+        u = re.search(r"BD[_ -]?([A-Z]{2})(_2)?\s*$", f["name"])
         if u:
-            out[u.group(1)] = f["name"]
+            out[u.group(1) + (u.group(2) or "")] = f["name"]   # "DF_2" = 2ª parte do DF (estado grande dividido)
     return pasta["id"], out
 
 

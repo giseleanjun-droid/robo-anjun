@@ -176,6 +176,15 @@ def atualizar_planilha(arquivo, pasta_id: str, nome: str, tentativas: int = 4) -
     raise RuntimeError(f"nao consegui gravar a planilha {nome}: {ultimo_erro}")
 
 
+def planilha_existe(pasta_id: str, nome: str):
+    """id da Planilha Google 'nome' na pasta (None se não existe)."""
+    q = (f"'{pasta_id}' in parents and name = '{_esc(nome)}' and trashed = false "
+         f"and mimeType = '{PLANILHA_MIME}'")
+    r = _svc().files().list(q=q, fields="files(id)", pageSize=1, supportsAllDrives=True,
+                            includeItemsFromAllDrives=True).execute()
+    return (r.get("files") or [{}])[0].get("id")
+
+
 def _gravou_depois(fid, inicio, espera=90):
     """True se a planilha 'fid' foi modificada depois de 'inicio' (epoch). Dá um tempo para o Google terminar."""
     import datetime as _dt
