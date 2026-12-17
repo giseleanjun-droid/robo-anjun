@@ -30,6 +30,7 @@ import time
 from pathlib import Path
 
 import pandas as pd
+import requests
 
 AQUI = Path(__file__).resolve().parent
 sys.path.insert(0, str(AQUI))
@@ -85,9 +86,17 @@ def exportar_em_base(e, destino):
         log(f"exportação {meu_id}: {tarefa.get('successCount')} de {tarefa.get('estimateCount')}")
         if tarefa["status"] != 1:
             break
-    if not tarefa or not tarefa.get("fileUrl"):
+    url = None
+    for _ in range(5):   # o link pode demorar uns segundos para sair depois do status 2
+        url = tarefa and e.link_tarefa(tarefa)
+        if url or not tarefa or tarefa.get("status") != 2:
+            break
+        time.sleep(30)
+    if not url:
         raise RuntimeError(f"exportação do Express não terminou: {tarefa}")
-    Path(destino).write_bytes(e.http.get(tarefa["fileUrl"], timeout=900).content)
+    r = requests.get(url, timeout=900)   # link assinado do COS: sem o cabeçalho do Express
+    r.raise_for_status()
+    Path(destino).write_bytes(r.content)
     return destino
 
 

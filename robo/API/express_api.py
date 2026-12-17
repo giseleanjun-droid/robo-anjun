@@ -73,6 +73,17 @@ class Express:
         dados = self._post("/admin/excelTask/page", {"pageNumber": 1, "pageSize": 50, "params": {}}, timeout=60) or {}
         return dados.get("records") or []
 
+    def link_tarefa(self, tarefa):
+        """Link do arquivo de uma tarefa da Lista de tarefas. Desde 17/12 o Express não manda mais o fileUrl
+        na lista: o site pede GET /admin/excelTask/download?id= (devolve o link assinado do COS)."""
+        url = tarefa.get("fileUrl") or tarefa.get("url") or tarefa.get("downloadUrl")
+        if url or tarefa.get("status") != 2 or tarefa.get("isFailed"):
+            return url
+        r = self.http.get(BASE_URL + "/admin/excelTask/download", params={"id": tarefa["id"]}, timeout=60)
+        d = (r.json() or {}).get("data")
+        url = d if isinstance(d, str) else (d or {}).get("url")
+        return url if url and url != "ok" else None
+
     def exportar_produtos(self, waybills, destino, timeout_min=20):
         """Consulta de pedidos > Exportar > Exportação em lote > "Informações dos Produtos" (02/12, caminho
         que a Gisele mostrou): uma exportação com até 100 mil AJs. Vai para a Lista de tarefas (/admin/excelTask/page).
@@ -97,7 +108,7 @@ class Express:
                 if "Não há dados" in msg or "nao ha dados" in msg.lower():
                     return "SEM_DADOS"
                 raise ErroExpress(f"exportacao de produtos falhou: {msg}")
-            url = tarefa.get("fileUrl") or tarefa.get("url") or tarefa.get("downloadUrl")
+            url = self.link_tarefa(tarefa)
             if url:
                 destino = Path(destino)
                 destino.parent.mkdir(parents=True, exist_ok=True)
