@@ -129,6 +129,20 @@ class SRM:
                            {"pageNumber": 1, "pageSize": 1, "params": params})
         return int(dados.get("total") or 0)
 
+    def link_tarefa(self, tarefa):
+        """Link do arquivo de uma tarefa. Desde 17/12 a lista não manda mais o fileUrl: o site pede
+        GET /admin/excelTask/download?id= (devolve o link assinado do COS)."""
+        url = tarefa.get("fileUrl")
+        if url or tarefa.get("status") != 2 or tarefa.get("isFailed"):
+            return url
+        try:
+            r = self.http.get(BASE_URL + "/admin/excelTask/download", params={"id": tarefa["id"]}, timeout=60)
+            d = (r.json() or {}).get("data")
+        except Exception:
+            return None
+        url = d if isinstance(d, str) else (d or {}).get("url")
+        return url if url and url != "ok" else None
+
     def _tarefas(self):
         dados = self._post("/admin/excelTask/page", {
             "pageNumber": 1, "pageSize": 50,
@@ -167,8 +181,9 @@ class SRM:
                 if "Não há dados" in msg or "nao ha dados" in msg.lower():
                     return "SEM_DADOS"
                 raise ErroSRM(f"exportacao falhou: {msg}")
-            if tarefa.get("fileUrl"):
-                self._baixar(tarefa["fileUrl"], destino)
+            url = self.link_tarefa(tarefa)
+            if url:
+                self._baixar(url, destino)
                 self.log(f"   [API] {tarefa.get('successCount')} linhas -> {Path(destino).name}")
                 return True
         raise ErroSRM(f"tempo limite de {timeout_min} min esperando a exportacao")
@@ -229,8 +244,9 @@ class SRM:
                 if "Não há dados" in msg or "nao ha dados" in msg.lower():
                     return "SEM_DADOS"
                 raise ErroSRM(f"exportacao de perdas falhou: {msg}")
-            if tarefa.get("fileUrl"):
-                self._baixar(tarefa["fileUrl"], destino)
+            url = self.link_tarefa(tarefa)
+            if url:
+                self._baixar(url, destino)
                 self.log(f"   [API] perdas {inicio} a {fim}: {tarefa.get('successCount')} linhas -> {Path(destino).name}")
                 return True
         raise ErroSRM(f"tempo limite de {timeout_min} min esperando a exportacao de perdas")
@@ -258,8 +274,9 @@ class SRM:
                 if "Não há dados" in msg or "nao ha dados" in msg.lower():
                     return "SEM_DADOS"
                 raise ErroSRM(f"exportacao de destinatarios falhou: {msg}")
-            if tarefa.get("fileUrl"):
-                self._baixar(tarefa["fileUrl"], destino)
+            url = self.link_tarefa(tarefa)
+            if url:
+                self._baixar(url, destino)
                 self.log(f"   [API] destinatarios: {tarefa.get('successCount')} linhas -> {Path(destino).name}")
                 return True
         raise ErroSRM(f"tempo limite de {timeout_min} min esperando a exportacao de destinatarios")
