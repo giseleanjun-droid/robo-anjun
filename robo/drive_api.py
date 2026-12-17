@@ -152,6 +152,7 @@ def atualizar_planilha(arquivo, pasta_id: str, nome: str, tentativas: int = 4) -
 
     ultimo_erro = None
     for n in range(1, tentativas + 1):
+        existente, inicio = None, None
         try:
             svc = _svc()
             q = (f"'{pasta_id}' in parents and name = '{_esc(nome)}' and trashed = false "
@@ -159,13 +160,34 @@ def atualizar_planilha(arquivo, pasta_id: str, nome: str, tentativas: int = 4) -
             achados = svc.files().list(q=q, fields="files(id)", orderBy="modifiedTime desc", pageSize=5,
                                        supportsAllDrives=True, includeItemsFromAllDrives=True).execute()
             existente = (achados.get("files") or [{}])[0].get("id")
+            inicio = time.time()
             with open(arquivo, "rb") as fh:   # fecha o arquivo no fim (no Windows, senao nao da para apagar)
                 return _enviar(svc, fh, existente, pasta_id, nome, MediaIoBaseUpload)
         except Exception as e:
+            # 17/12: BD_DF (8,7 mi de células) voltou HTTP 500 "The operation was successful, but there was an
+            # error preparing the response" — o Google GRAVOU (modifiedTime 19:06), só a resposta falhou.
+            # Confere a data da planilha antes de mandar tudo de novo.
+            if existente and inicio and _gravou_depois(existente, inicio):
+                print(f"   [DRIVE] {nome}: o Google respondeu erro ({str(e)[:60]}...), mas a planilha foi gravada")
+                return existente
             ultimo_erro = e
             print(f"   [DRIVE] tentativa {n}/{tentativas} falhou: {e}")
             time.sleep(10 * n)
     raise RuntimeError(f"nao consegui gravar a planilha {nome}: {ultimo_erro}")
+
+
+def _gravou_depois(fid, inicio, espera=90):
+    """True se a planilha 'fid' foi modificada depois de 'inicio' (epoch). Dá um tempo para o Google terminar."""
+    import datetime as _dt
+    for _ in range(3):
+        try:
+            m = _svc().files().get(fileId=fid, fields="modifiedTime", supportsAllDrives=True).execute()["modifiedTime"]
+            if _dt.datetime.fromisoformat(m.replace("Z", "+00:00")).timestamp() >= inicio:
+                return True
+        except Exception:
+            pass
+        time.sleep(espera / 3)
+    return False
 
 
 def _enviar(svc, fh, existente, pasta_id, nome, MediaIoBaseUpload):
