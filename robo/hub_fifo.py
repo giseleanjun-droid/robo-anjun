@@ -43,19 +43,25 @@ def eh_hub_nosso(site):
 AREA_HUB = {"MS-79": {"MS"}, "MT-78": {"MT", "RO", "AC"}, "DF-71": {"DF"}, "TO-77": {"TO"}}   # GO-74 atende tudo
 TURNOS = [("00h-06h", 0), ("06h-12h", 6), ("12h-18h", 12), ("18h-24h", 18)]
 CAMPOS = ["waybillNumber", "preDeliverStationName", "lastTrackSiteName", "lastTrackTime", "lastTrackStatus", "customerAgingEndTime",
-          "receiveState", "receiveCity", "merchantName", "transferSiteName", "transferInStorageTime", "lastTrackNodeData"]
+          "receiveState", "receiveCity", "merchantName", "transferSiteName", "transferInStorageTime", "lastTrackNodeData",
+          "waybillStatus", "status", "channel", "customerName"]
+# pacotes "em aberto" (ainda na operação): coletado, no hub, expedido, na base, em rota, anomalia, devolução, armazenado
+ABERTOS = [3, 6, 7, 8, 9, 11, 15, 17, 18, 19, 29]
+JANELAS = [(0, 30), (31, 61), (62, 92)]    # a consulta aceita no máximo 31 dias por vez: 3 janelas = ~3 meses
+FAIXAS = ["0–2 dias", "3–4 dias", "5–6 dias", "7–8 dias", "9–10 dias", "11–15 dias", "16–20 dias", "21–30 dias", "30+ dias"]
 LIM_PARADO = 48      # horas sem nenhum bipe = "parado sem movimentação"
 
 
-def buscar(e, agora, status):
-    ini = (agora - dt.timedelta(days=DIAS)).strftime("%Y-%m-%d 00:00:00")
-    fim = agora.strftime("%Y-%m-%d 23:59:59")
+def buscar(e, agora, status, janela=(0, DIAS)):
+    ini = (agora - dt.timedelta(days=janela[1])).strftime("%Y-%m-%d 00:00:00")
+    fim = (agora - dt.timedelta(days=janela[0])).strftime("%Y-%m-%d 23:59:59")
+    status = status if isinstance(status, list) else [status]
 
     def pagina(n):
         corpo = {"params": {"startTime": ini, "endTime": fim, "waybillNumberList": [], "scanOrderNumberList": [],
                             "collectBagNumberList": [], "transitBagNumberList": [], "orderNumberList": [], "timeType": 1,
                             "siteBusinessModel": None, "providerType": 1, "customerType": 1, "stateType": 0, "stateList": UFS,
-                            "waybillStatus": [status], "customerIds": [], "customerChannelList": [], "isTimeOut": -1,
+                            "waybillStatus": status, "customerIds": [], "customerChannelList": [], "isTimeOut": -1,
                             "merchantCodeList": [], "regionId": "", "queryFields": CAMPOS},
                  "pageNumber": n, "pageSize": 1000}
         for t in range(4):
@@ -73,7 +79,7 @@ def buscar(e, agora, status):
     with ThreadPoolExecutor(6) as ex:
         for r, _ in ex.map(pagina, range(2, npag + 1)):
             recs += r
-    log(f"status {status} (destino na regional): {total} pacotes, lidos {len(recs)}")
+    log(f"status {status} criados entre {ini[:10]} e {fim[:10]} (destino na regional): {total} pacotes, lidos {len(recs)}")
     return recs
 
 
@@ -102,7 +108,67 @@ def _dt(s):
         return None
 
 
-def montar(pacs, agora, vindo=(), cams=()):
+def sem_movimentacao(abertos, agora, classe):
+    """Todos os pacotes em aberto com destino na regional: dias sem nenhuma atualização de rastreio, por faixa."""
+    hoje = agora.date()
+
+    def faixa(d):
+        lim = [2, 4, 6, 8, 10, 15, 20, 30]
+        for i, l in enumerate(lim):
+            if d <= l:
+                return i
+        return 8
+
+    def responsavel(p):
+        st, site = p.get("waybillStatus"), str(p.get("lastTrackSiteName") or "").upper()
+        if st == 7:   # lacrado num caminhão: quem tem que receber é o próximo site
+            try:
+                nd = json.loads(p.get("lastTrackNodeData") or "{}")
+                if nd.get("nextSiteName"):
+                    return str(nd["nextSiteName"]).upper()
+            except Exception:
+                pass
+        if st in (8, 9, 11, 17) and p.get("preDeliverStationName"):
+            return str(p["preDeliverStationName"]).upper()
+        return site or "SEM SITE"
+
+    agg, lista = {}, []
+    for p in abertos:
+        x = _dt(p.get("lastTrackTime"))
+        if not x:
+            continue
+        dias = (hoje - x.date()).days
+        f = faixa(dias)
+        resp = responsavel(p)
+        etapa = p.get("status") or str(p.get("waybillStatus"))
+        cli = str(p.get("channel") or p.get("customerName") or "–").upper()
+        c = classe(p.get("customerAgingEndTime"))
+        k = (resp, etapa, cli, f)
+        a = agg.setdefault(k, [0, 0])
+        a[0] += 1
+        a[1] += c == "vencido" and (p.get("customerAgingEndTime") or "")[:7] == hoje.isoformat()[:7]   # só o que pesa no SLA DESTE mês
+        if dias >= 3:
+            lista.append([p["waybillNumber"], resp, str(p.get("lastTrackSiteName") or "").upper(), etapa, cli,
+                          str(p.get("preDeliverStationName") or "").upper(), p.get("lastTrackTime"), dias,
+                          (p.get("customerAgingEndTime") or "")[:10], c, p.get("receiveCity"), str(p.get("receiveState") or "")])
+    # lista: os mais antigos de cada responsável (até 120 por site) para caber no painel
+    lista.sort(key=lambda r: -r[7])
+    por, enxuta = {}, []
+    for r in lista:
+        if por.get(r[1], 0) < 120:
+            por[r[1]] = por.get(r[1], 0) + 1
+            enxuta.append(r)
+    tot = [0] * 9
+    for (_, _, _, f), (n, _) in agg.items():
+        tot[f] += n
+    return {"faixas": FAIXAS, "total": sum(tot), "por_faixa": tot, "ge3": sum(tot[1:]), "lista_total": len(lista),
+            "c": ["responsavel", "etapa", "cliente", "faixa", "qtd", "vencidos"],
+            "d": [[r, e, c, f, n, v] for (r, e, c, f), (n, v) in agg.items()],
+            "lista_c": ["waybill", "responsavel", "ultimo_site", "etapa", "cliente", "base", "ultimo_bipe", "dias", "prazo", "classe", "cidade", "uf"],
+            "lista": enxuta}
+
+
+def montar(pacs, agora, vindo=(), cams=(), abertos=()):
     hoje = agora.date()
     agora_n = agora.replace(tzinfo=None)
 
@@ -270,7 +336,8 @@ def montar(pacs, agora, vindo=(), cams=()):
     for x in erros:
         erros_cont[(x[0], x[2])] = erros_cont.get((x[0], x[2]), 0) + 1
     erros.sort(key=lambda x: (x[0], ordem_c.get(x[7], 9), x[6] or "9999"))
-    return {"gerado": agora.strftime("%d/%m/%Y %H:%M"), "hoje": hoje.isoformat(), "total": len(pacs),
+    semmov = sem_movimentacao(abertos, agora, classe) if abertos else None
+    return {"gerado": agora.strftime("%d/%m/%Y %H:%M"), "hoje": hoje.isoformat(), "total": len(pacs), "semmov": semmov,
             "resumo": {"c": COLS, "d": resumo},
             "lista_c": ["waybill", "prazo", "chegada_hub", "horas_no_hub", "classe", "cidade", "loja",
                         "ultimo_bipe", "horas_sem_bipe", "ensacado", "origem_venc"], "listas": listas,
@@ -294,6 +361,21 @@ def gravar(obj):
     f = svc.files().list(q=q, fields="files(id)", supportsAllDrives=True, includeItemsFromAllDrives=True).execute()["files"]
     if not f:
         sys.exit(f"{ARQ} não existe na pasta: abra o Painel HUB uma vez (ele cria o arquivo) e rode de novo")
+    # histórico da "sem movimentação" (1 foto por rodada, últimas 40 = ~5 dias) para comparar com o dia anterior
+    if obj.get("semmov"):
+        try:
+            ant = json.loads(svc.files().get_media(fileId=f[0]["id"], supportsAllDrives=True).execute().decode("utf-8") or "{}")
+            hist = ant.get("semmov_hist") or []
+        except Exception as ex:
+            log(f"histórico anterior não lido ({str(ex)[:80]})")
+            hist = []
+        sm = obj["semmov"]
+        porresp = {}
+        for r, _, _, fx, n, _ in sm["d"]:
+            if fx >= 1:
+                porresp[r] = porresp.get(r, 0) + n
+        hist.append({"quando": obj["gerado"], "por_faixa": sm["por_faixa"], "ge3_resp": porresp})
+        obj["semmov_hist"] = hist[-40:]
     corpo = io.BytesIO(json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
     svc.files().update(fileId=f[0]["id"], media_body=MediaIoBaseUpload(corpo, mimetype="application/json"),
                        supportsAllDrives=True).execute()
@@ -303,14 +385,20 @@ def gravar(obj):
 def main():
     agora = dt.datetime.now(TZ)
     e = Express(session_file=os.environ.get("MANAGE_SESSAO", "MANAGE.json"))
-    pacs = [p for p in buscar(e, agora, 6) if eh_hub_nosso(p.get("lastTrackSiteName"))]
-    vindo = buscar(e, agora, 7)
+    # uma consulta por status (juntos, as páginas do fim passam de 300 e o Express devolve 504)
+    abertos = []
+    for jan in JANELAS:
+        for st in ABERTOS:
+            abertos += buscar(e, agora, st, jan)
+    pacs = [p for p in abertos if p.get("waybillStatus") == 6 and eh_hub_nosso(p.get("lastTrackSiteName"))]
+    vindo = [p for p in abertos if p.get("waybillStatus") == 7]
     cams = caminhoes(e, agora)
-    obj = montar(pacs, agora, vindo, cams)
+    obj = montar(pacs, agora, vindo, cams, abertos)
     r = obj["resumo"]["d"]
     log(f"nos HUBs: {obj['total']} pacotes · vencidos {sum(x[4] for x in r)} (chegaram vencidos {sum(x[14] for x in r)}) · "
         f"hoje {sum(x[5] for x in r)} · parados {obj['parados']['total']} · erros {obj['erros']['total']} · "
-        f"chegando {sum(x[6] for x in obj['chegando']['d'])} em {len(obj['chegando']['d'])} caminhões · corte {len(obj['corte']['d'])}")
+        f"chegando {sum(x[6] for x in obj['chegando']['d'])} em {len(obj['chegando']['d'])} caminhões · corte {len(obj['corte']['d'])} · "
+        f"em aberto {obj['semmov']['total']} (sem movimento 3+ dias: {obj['semmov']['ge3']})")
     gravar(obj)
 
 
