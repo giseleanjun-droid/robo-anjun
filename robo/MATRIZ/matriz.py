@@ -566,7 +566,7 @@ def juntar_rodadas(antigo, foto, dias=4):
     return h[h["data"].astype(str) >= corte].sort_values(["data", "hora", "base"]).reset_index(drop=True)
 
 
-def montar_evolucao(S, B, rod, rodada, links=None):
+def montar_evolucao(S, B, rod, rodada, links=None, acareacoes=None):
     """Mensagem curta por base: SLA de hoje, atrasados e backlog em aberto, comparando com a rodada anterior e a da manhã."""
     hoje = S["hoje"]
     data, hora = hoje.date().isoformat(), f"{hoje:%H:%M}"
@@ -586,7 +586,7 @@ def montar_evolucao(S, B, rod, rodada, links=None):
         a = ant.loc[base].to_dict() if base in ant.index else {}
         m = man.loc[base].to_dict() if base in man.index else {}
         txt = mensagem.montar_evolucao(base, f"{hoje:%d/%m}", rodada, s, b, a, ant_rot if a else None,
-                                       m, RODADA_MANHA if m else None, links.get(base))
+                                       m, RODADA_MANHA if m else None, links.get(base), (acareacoes or {}).get(base))
         msgs.append([base[:2], base, txt, (s or {}).get("sla_a_hoje"), (s or {}).get("sla_b_hoje"),
                      (s or {}).get("atrasado"), (b or {}).get("total")])
     return msgs
@@ -632,14 +632,14 @@ def montar_mensagens(S, B, hist, grupos=None, links=None):
     return msgs
 
 
-def gerar(S, B, destino, hist_antigo=None, grupos=None, links=None, tirar_foto=True, rodadas_antigas=None, rodada=""):
+def gerar(S, B, destino, hist_antigo=None, grupos=None, links=None, tirar_foto=True, rodadas_antigas=None, rodada="", acareacoes=None):
     """S/B = resultados de motor.calcular_sla / calcular_backlog (todos os estados juntos).
     tirar_foto=False (rodadas da tarde/noite ou só de Backlog): o histórico diário fica como estava.
     rodada = 04h17 / 14h18 / 19h11 / 23h23 (vazio = rodada manual: usa a hora)."""
     carimbo = f"SLA: {S['hoje']:%d/%m %H:%M} · Backlog: {B['hoje']:%d/%m %H:%M}"
     rodada = rodada or f"{S['hoje']:%Hh%M}"
     rod = juntar_rodadas(rodadas_antigas, foto_da_rodada(S, B, rodada))
-    evol = montar_evolucao(S, B, rod, rodada, links)
+    evol = montar_evolucao(S, B, rod, rodada, links, acareacoes)
     carimbo_evol = f"RODADA: {rodada} · {S['hoje']:%d/%m} · {carimbo}"
     if tirar_foto or hist_antigo is None or hist_antigo.empty:
         hist = juntar_historico(hist_antigo, foto_do_dia(S, B))

@@ -300,6 +300,33 @@ def planilhas_das_bases(svc, pasta):
             return links, id_dados
 
 
+def acareacoes_por_base(S, B):
+    """{base: [(AJ, valor)]} dos casos ABERTOS de acareação (vencimento mais próximo primeiro), para a evolução do dia.
+    O valor vem da lista de SLA/Backlog do robô; se o pacote não estiver lá, tenta os campos do próprio caso."""
+    valores = {}
+    for X in (S, B):
+        l = X.get("lista") if isinstance(X, dict) else None
+        if l is not None and "Waybill" in l.columns and "Valor" in l.columns:
+            for w, v in zip(l["Waybill"].astype(str), l["Valor"]):
+                if v == v and v is not None:
+                    valores.setdefault(w, v)
+    out = {}
+    for r in sorted(ACAREACOES, key=lambda r: r.get("abortTime") or ""):
+        aj = str(r.get("waybillNumber") or r.get("scanNumber") or "").strip()
+        if not aj:
+            continue
+        v = valores.get(aj)
+        if v is None:
+            v = next((r[k] for k in ("goodsValue", "declaredValue", "orderAmount", "amount", "goodsPrice", "price")
+                      if r.get(k) not in (None, "")), None)
+        try:
+            v = float(v) if v is not None else None
+        except (TypeError, ValueError):
+            v = None
+        out.setdefault(str(r.get("siteName") or "").strip().upper(), []).append((aj, v))
+    return out
+
+
 def enviar_dados_bases(svc, file_id, S, B, acareacoes=None, contatos=None):
     import gzip
     from googleapiclient.http import MediaIoBaseUpload
@@ -495,6 +522,7 @@ def publicar(svc, sessao, pasta, enviar, completo, log=print, srm=None, express=
     # foto do dia (o "melhorou/piorou" do boletim compara 04h com 04h): só na rodada da manhã ou numa rodada manual
     foto_dia = completo and rodada in ("", matriz.RODADA_MANHA)
     _, msgs, hist_novo = matriz.gerar(S, B, tmp, hist_antigo=hist, grupos=grupos, links=links,
+                                      acareacoes=acareacoes_por_base(S, B),
                                       tirar_foto=foto_dia, rodadas_antigas=rodadas, rodada=rodada)
     enviar(tmp, pasta, NOME_MATRIZ)
     tmp.unlink(missing_ok=True)

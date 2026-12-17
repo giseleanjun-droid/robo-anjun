@@ -161,7 +161,7 @@ def _dif_pct(atual, antes, rotulo):
     return f" · {'🟢 +' if d > 0 else '🔴 '}{_br(d, 1)} pp desde {rotulo}"
 
 
-def montar_evolucao(base, data_txt, rodada, s, b, ant, ant_rot, manha, manha_rot, link):
+def montar_evolucao(base, data_txt, rodada, s, b, ant, ant_rot, manha, manha_rot, link, acareacoes=None):
     """
     Mensagem curta das rodadas da tarde/noite.
     s / b = linha do SLA / Backlog da base (dict) · ant = foto da rodada anterior do dia · manha = foto das 04h17
@@ -177,7 +177,14 @@ def montar_evolucao(base, data_txt, rodada, s, b, ant, ant_rot, manha, manha_rot
     if b:
         m += f"📦 *Backlog total em aberto: {_br(b.get('total') or 0)}*{_dif(b.get('total'), ant.get('bl_total'), ant_rot)}{_dif(b.get('total'), manha.get('bl_total'), manha_rot)}\n"
         m += f"🔥 Vencidos no backlog: *{_br(b.get('vencidos') or 0)}*{_dif(b.get('vencidos'), ant.get('bl_vencidos'), ant_rot)}\n\n"
+    if acareacoes:   # 16/12: casos ABERTOS do Tratamento de Acareação no SRM (aj, valor)
+        m += f"🗣️ *ACAREAÇÕES PARA TRATATIVA: {len(acareacoes)}*\n"
+        for aj, valor in acareacoes[:15]:
+            m += f"{aj} - " + (f"R$ {_br(valor, 2)}" if valor is not None else "valor não informado") + "\n"
+        if len(acareacoes) > 15:
+            m += f"_+ {len(acareacoes) - 15} na planilha (aba 🗣️ ACAREAÇÃO)_\n"
+        m += "\n"
     if link:
         m += f"🔗 Planilha da base: {link}\n\n"
-    m += "⚠️ *AÇÃO:* zerar os atrasados e o que vence hoje!"
+    m += "⚠️ *AÇÃO:* zerar os atrasados e o que vence hoje!" + (" Tratar as acareações!" if acareacoes else "")
     return m
