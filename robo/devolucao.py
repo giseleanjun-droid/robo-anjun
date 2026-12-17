@@ -58,14 +58,18 @@ def exportar_em_base(e, destino):
     ini = f"{hoje - dt.timedelta(days=DIAS_CRIACAO)} 00:00:00"
     fim = f"{hoje} 23:59:59"
     antes = {t["id"] for t in e._tarefas()}
-    e._post("/admin/order/waybillExportAll", {
+    reusar = int(os.environ.get("DEVOL_TAREFA_ID") or 0) or None   # reaproveita uma exportação já pedida (ex.: presa na fila)
+    if reusar:
+        log(f"reaproveitando a exportação {reusar}")
+    else:
+      e._post("/admin/order/waybillExportAll", {
         "customerIds": [], "customerChannelList": [], "waybillStatus": STATUS_EM_BASE, "receiveStateList": UFS,
         "createStartTime": ini, "createEndTime": fim, "numList": [], "numList01": ini, "numList02": fim,
         "waybillNumbers": [], "dataType": 1, "isOriginalReturn": None, "type": "CSV", "sourceType": 2,
         "operator": os.environ.get("EXPRESS_OPERADOR", "gfbfreitas"), "operatorId": int(os.environ.get("EXPRESS_OPERADOR_ID", "12382"))}, timeout=300)
-    log(f"exportação pedida: {' '.join(UFS)} · criados de {ini[:10]} a {fim[:10]}")
-    limite = time.time() + 90 * 60
-    tarefa, meu_id = None, None
+      log(f"exportação pedida: {' '.join(UFS)} · criados de {ini[:10]} a {fim[:10]}")
+    limite = time.time() + 100 * 60
+    tarefa, meu_id = None, reusar
     while time.time() < limite:
         time.sleep(60)
         try:
@@ -83,8 +87,8 @@ def exportar_em_base(e, destino):
         tarefa = next((t for t in tarefas if t["id"] == meu_id), None)
         if not tarefa:
             continue
-        log(f"exportação {meu_id}: {tarefa.get('successCount')} de {tarefa.get('estimateCount')}")
-        if tarefa["status"] != 1:
+        log(f"exportação {meu_id}: {tarefa.get('successCount')} de {tarefa.get('estimateCount')} · fila {tarefa.get('queueCount')}")
+        if tarefa["status"] not in (0, 1):   # 0 = na fila do Express (queueCount), 1 = gerando
             break
     url = None
     for _ in range(5):   # o link pode demorar uns segundos para sair depois do status 2

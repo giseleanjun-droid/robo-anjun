@@ -13,6 +13,9 @@ on:
       ufs:
         description: "UFs separadas por espaço"
         default: "GO DF TO MS MT AC RO"
+      tarefa:
+        description: "Id de uma exportação já pedida no Express para reaproveitar (opcional)"
+        default: ""
 
 permissions:
   contents: read
@@ -66,6 +69,8 @@ jobs:
       - name: Monitor de devolução
         if: env.JA_RODOU != '1'
         working-directory: robo
+        env:
+          DEVOL_TAREFA_ID: ${{ github.event.inputs.tarefa }}
         run: python -u devolucao.py
       - name: Apagar segredos
         if: always()
