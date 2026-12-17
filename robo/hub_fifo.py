@@ -25,7 +25,7 @@ UFS = ["AC", "MS", "MT", "TO", "RO", "GO", "DF"]
 PASTA_SLA = os.environ.get("PASTA_SLA", "1TbyGzripz0UWUOeLjuy0qbyVToOt3uyi")
 ARQ = "_HUB_FIFO.json"
 DIAS = 30            # a consulta aceita no máximo 31 dias (data de criação do pedido)
-LISTA_MAX = 400      # pacotes por base na lista FEFO (o resto só entra nos totais)
+LISTA_MAX = 400      # pacotes por base em cada ordem (FEFO e FIFO); o resto só entra nos totais
 TZ = ZoneInfo("America/Sao_Paulo")
 
 
@@ -110,9 +110,16 @@ def montar(pacs, agora):
                        chegadas[0] if chegadas else None, max(hs) if hs else None,
                        round(sum(hs) / len(hs), 1) if hs else None, prazos[0] if prazos else None])
         # FEFO: prazo mais próximo primeiro; empate -> quem chegou primeiro no HUB (FIFO)
-        L = sorted(L, key=lambda p: (p.get("customerAgingEndTime") or "9999", p.get("lastTrackTime") or "9999"))
+        # a lista guarda os mais urgentes pelas DUAS ordens (a dash tem o botão FEFO / FIFO): união dos 400 de cada
+        fefo = sorted(L, key=lambda p: (p.get("customerAgingEndTime") or "9999", p.get("lastTrackTime") or "9999"))[:LISTA_MAX]
+        fifo = sorted(L, key=lambda p: (p.get("lastTrackTime") or "9999", p.get("customerAgingEndTime") or "9999"))[:LISTA_MAX]
+        vistos, uniao = set(), []
+        for p in fefo + fifo:
+            if p["waybillNumber"] not in vistos:
+                vistos.add(p["waybillNumber"])
+                uniao.append(p)
         listas[f"{hub}|{base}"] = [[p["waybillNumber"], (p.get("customerAgingEndTime") or "")[:10], p.get("lastTrackTime"),
-                                    p["_h"], p["_c"], p.get("receiveCity"), p.get("merchantName")] for p in L[:LISTA_MAX]]
+                                    p["_h"], p["_c"], p.get("receiveCity"), p.get("merchantName")] for p in uniao]
     resumo.sort(key=lambda r: (-r[4], -r[5], -r[3]))
     return {"gerado": agora.strftime("%d/%m/%Y %H:%M"), "hoje": hoje.isoformat(), "total": len(pacs),
             "resumo": {"c": COLS, "d": resumo},
