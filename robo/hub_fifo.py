@@ -364,13 +364,19 @@ def gravar(obj):
     if not f:
         sys.exit(f"{ARQ} não existe na pasta: abra o Painel HUB uma vez (ele cria o arquivo) e rode de novo")
     # histórico da "sem movimentação" (1 foto por rodada, últimas 40 = ~5 dias) para comparar com o dia anterior
+    try:
+        ant = json.loads(svc.files().get_media(fileId=f[0]["id"], supportsAllDrives=True).execute().decode("utf-8") or "{}")
+    except Exception as ex:
+        log(f"histórico anterior não lido ({str(ex)[:80]})")
+        ant = None
+    # 18/12: registro dos "Erros encontrados" (30 dias; o que foi resolvido fica marcado)
+    if obj.get("erros_carga"):
+        import hub_erros
+        obj["erros_reg"] = hub_erros.registrar(obj["erros_carga"], (ant or {}).get("erros_reg"), dt.datetime.now(TZ))
+    elif ant and ant.get("erros_reg"):
+        obj["erros_reg"] = ant["erros_reg"]
     if obj.get("semmov"):
-        try:
-            ant = json.loads(svc.files().get_media(fileId=f[0]["id"], supportsAllDrives=True).execute().decode("utf-8") or "{}")
-            hist = ant.get("semmov_hist") or []
-        except Exception as ex:
-            log(f"histórico anterior não lido ({str(ex)[:80]})")
-            hist = []
+        hist = (ant or {}).get("semmov_hist") or []
         sm = obj["semmov"]
         porresp = {}
         for r, _, _, fx, n, _ in sm["d"]:
@@ -396,6 +402,12 @@ def main():
     vindo = [p for p in abertos if p.get("waybillStatus") == 7]
     cams = caminhoes(e, agora)
     obj = montar(pacs, agora, vindo, cams, abertos)
+    # 18/12: "🚨 Erros encontrados" nas cargas que chegam nos HUBs (sem lacre, sem abertura, sem bipe, etiqueta duplicada...)
+    try:
+        import hub_erros
+        obj["erros_carga"] = hub_erros.erros_cargas(e, agora, cams, log)
+    except Exception as ex:
+        log(f"erros encontrados: falhou ({str(ex)[:120]})")
     r = obj["resumo"]["d"]
     log(f"nos HUBs: {obj['total']} pacotes · vencidos {sum(x[4] for x in r)} (chegaram vencidos {sum(x[14] for x in r)}) · "
         f"hoje {sum(x[5] for x in r)} · parados {obj['parados']['total']} · erros {obj['erros']['total']} · "
