@@ -50,6 +50,7 @@ ABERTOS = [3, 6, 7, 8, 9, 11, 15, 17, 18, 19, 29]
 JANELAS = [(0, 30), (31, 61), (62, 92)]    # a consulta aceita no máximo 31 dias por vez: 3 janelas = ~3 meses
 FAIXAS = ["0–2 dias", "3–4 dias", "5–6 dias", "7–8 dias", "9–10 dias", "11–15 dias", "16–20 dias", "21–30 dias", "30+ dias"]
 LIM_PARADO = 48      # horas sem nenhum bipe = "parado sem movimentação"
+PRAZO_EXPED = 24     # 18/12 (Gisele): o HUB tem no máximo 24h para expedir o que chegou
 
 
 def buscar(e, agora, status, janela=(0, DIAS)):
@@ -208,7 +209,7 @@ def montar(pacs, agora, vindo=(), cams=(), abertos=()):
 
     COLS = ["hub", "base", "uf", "total", "vencido", "hoje", "amanha", "semana", "depois", "sem_prazo",
             "chegada_mais_antiga", "horas_max", "horas_media", "prazo_mais_proximo",
-            "venc_chegou", "venc_no_hub", "ensacados", "parados", "erros"]
+            "venc_chegou", "venc_no_hub", "ensacados", "parados", "erros", "acima_24h", "acima_48h"]
     resumo, listas = [], {}
     ordem_fefo = {"vencido": 0, "hoje": 1, "amanha": 2, "semana": 3, "depois": 4, "sem_prazo": 5}
     for (hub, base), L in grupos.items():
@@ -223,7 +224,8 @@ def montar(pacs, agora, vindo=(), cams=(), abertos=()):
                        chegadas[0] if chegadas else None, max(hs) if hs else None,
                        round(sum(hs) / len(hs), 1) if hs else None, prazos[0] if prazos else None,
                        sum(p["_ov"] == "chegou_vencido" for p in L), sum(p["_ov"] == "venceu_no_hub" for p in L),
-                       sum(p["_ens"] for p in L), sum((p["_sb"] or 0) >= LIM_PARADO for p in L), sum(bool(p["_err"]) for p in L)])
+                       sum(p["_ens"] for p in L), sum((p["_sb"] or 0) >= LIM_PARADO for p in L), sum(bool(p["_err"]) for p in L),
+                       sum(h > PRAZO_EXPED for h in hs), sum(h > 2 * PRAZO_EXPED for h in hs)])
         # a lista guarda os primeiros da fila nas DUAS ordens (botão FEFO / FIFO da dash): união dos 400 de cada
         fefo = sorted(L, key=lambda p: (p.get("customerAgingEndTime") or "9999", p["_ch"] or "9999"))[:LISTA_MAX]
         fifo = sorted(L, key=lambda p: (p["_ch"] or "9999", p.get("customerAgingEndTime") or "9999"))[:LISTA_MAX]
