@@ -180,9 +180,20 @@ def planilha_existe(pasta_id: str, nome: str):
     """id da Planilha Google 'nome' na pasta (None se não existe)."""
     q = (f"'{pasta_id}' in parents and name = '{_esc(nome)}' and trashed = false "
          f"and mimeType = '{PLANILHA_MIME}'")
-    r = _svc().files().list(q=q, fields="files(id)", pageSize=1, supportsAllDrives=True,
-                            includeItemsFromAllDrives=True).execute()
-    return (r.get("files") or [{}])[0].get("id")
+    # 21/12: SLA DF caiu aqui com "Broken pipe" (conexão parada ~15 min enquanto enxugava 548 mil linhas).
+    # Tenta de novo com conexão nova.
+    for n in range(1, 5):
+        try:
+            r = _svc().files().list(q=q, fields="files(id)", pageSize=1, supportsAllDrives=True,
+                                    includeItemsFromAllDrives=True).execute()
+            return (r.get("files") or [{}])[0].get("id")
+        except Exception as e:
+            if n == 4:
+                raise
+            print(f"   [DRIVE] procurar {nome}: tentativa {n}/4 falhou: {e}")
+            global _servico
+            _servico = None   # conexão nova
+            time.sleep(5 * n)
 
 
 def _gravou_depois(fid, inicio, espera=90):
