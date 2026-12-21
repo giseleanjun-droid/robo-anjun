@@ -139,7 +139,7 @@ def janela_perdas():
 
 # Tratamento de Acareação: vencimento (abortTime) pode estar bem no futuro - olha ate o fim do ano para nao
 # perder nenhum caso aberto. Atualizar a data a cada virada de ano.
-FIM_ACAREACAO = "2026-12-31"
+FIM_ACAREACAO = (dt.date.today() + dt.timedelta(days=90)).isoformat()   # 21/12: móvel (não precisa trocar na virada do ano)
 
 
 def periodos_backlog():

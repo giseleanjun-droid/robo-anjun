@@ -392,7 +392,23 @@ def montar_extra(S, B, hist):
         "quase_perda": _tab(_quase_perda(B), ["uf", "base", "qtd", "valor"], {"valor": 2}),
         # quando vence o login do SRM (o robô do WhatsApp avisa a Gisele no grupo de teste 48 h antes)
         "sessoes": _sessoes(),
+        # 21/12: acareações em PROCESSAMENTO (a base já respondeu, falta a análise) -> lista no grupo DF-71 às 15h
+        "acar_proc": _acar_proc(),
     }
+
+
+def _acar_proc():
+    cols = ["uf", "base", "aj", "vence", "resposta", "resp_em", "motorista", "cliente", "valor", "tipo"]
+    lin = []
+    for r in ACAREACOES or []:
+        if str(r.get("processingState")) != "1":
+            continue
+        lin.append([r.get("state") or "", r.get("siteName") or "", r.get("waybillNumber") or "",
+                    str(r.get("abortTime") or "")[:10], (r.get("delivererNewReply") or r.get("newReply") or "").strip()[:120],
+                    str(r.get("delivererReplyTime") or "")[:16], r.get("delivererName") or "", r.get("customerName") or "",
+                    r.get("totalParcelDeclaredValue") or r.get("goodsTotal"), r.get("workOrderType")])
+    lin.sort(key=lambda x: (x[0], x[1], x[3]))
+    return {"c": cols, "d": lin}
 
 
 def _sessoes():
