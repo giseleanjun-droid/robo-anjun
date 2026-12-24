@@ -99,6 +99,9 @@ class SRM:
             raise ErroSRM(f"HTTP {r.status_code} em {caminho}")
         dados = r.json()
         code = dados.get("code")
+        # 24/12: o SRM passou telas de /admin para /supplier ("Resource not found" = nada foi executado): tenta o novo
+        if code != 200 and caminho.startswith("/admin/") and "resource not found" in str(dados.get("msg", "")).lower():
+            return self._post("/supplier/" + caminho[len("/admin/"):], corpo, timeout)
         if code in (401, 403) or "login" in str(dados.get("msg", "")).lower():
             raise SessaoExpirada(f"{caminho}: {dados.get('msg')}")
         if code != 200:
