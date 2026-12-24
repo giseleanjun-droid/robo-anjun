@@ -2,7 +2,7 @@
 """
 hub_fifo.py - FIFO / FEFO dos pacotes PARADOS NOS HUBs da regional, por base de destino (17/12, pedido da Gisele).
 
-Lê (SÓ LEITURA) o Express: /admin/orderWaybillTimeRecord/page, status 6 "Recebido no hub", destino nos 7 estados.
+Lê (SÓ LEITURA) o Express: exportação de /admin/orderWaybillTimeRecord (24/12), status 6 "Recebido no hub", destino nos 7 estados.
   - HUB onde o pacote está ......... lastTrackSiteName (só os HUBs da regional: GO-74, MT-78, MS-79, TO-77, DF-71...)
   - chegada no HUB (FIFO) .......... transferInStorageTime (bipe "chegou ao Centro de Distribuição"); sem ele, lastTrackTime
 Também (18/12): chegou vencido x venceu no HUB, ritmo por turno, corte de saída dos caminhões, parados sem bipe,
@@ -16,12 +16,15 @@ import datetime as dt
 import io
 import json
 import os
+import re
 import sys
+import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
 
-from API.express_api import Express
+import requests
+
+from API.express_api import Express, SessaoExpirada
 
 UFS = ["AC", "MS", "MT", "TO", "RO", "GO", "DF"]
 PASTA_SLA = os.environ.get("PASTA_SLA", "1TbyGzripz0UWUOeLjuy0qbyVToOt3uyi")
@@ -42,9 +45,7 @@ def eh_hub_nosso(site):
 
 AREA_HUB = {"MS-79": {"MS"}, "MT-78": {"MT", "RO", "AC"}, "DF-71": {"DF"}, "TO-77": {"TO"}}   # GO-74 atende tudo
 TURNOS = [("00h-06h", 0), ("06h-12h", 6), ("12h-18h", 12), ("18h-24h", 18)]
-CAMPOS = ["waybillNumber", "preDeliverStationName", "lastTrackSiteName", "lastTrackTime", "lastTrackStatus", "customerAgingEndTime",
-          "receiveState", "receiveCity", "merchantName", "transferSiteName", "transferInStorageTime", "lastTrackNodeData",
-          "waybillStatus", "status", "channel", "customerName"]
+RX_LACRE = re.compile(r"ve[ií]culo foi bloqueado em \[[^\]]*\], será enviado para \[([^\]]+)\]")
 # pacotes "em aberto" (ainda na operação): coletado, no hub, expedido, na base, em rota, anomalia, devolução, armazenado
 ABERTOS = [3, 6, 7, 8, 9, 11, 15, 17, 18, 19, 29]
 JANELAS = [(0, 30), (31, 61), (62, 92)]    # a consulta aceita no máximo 31 dias por vez: 3 janelas = ~3 meses
@@ -53,35 +54,107 @@ LIM_PARADO = 48      # horas sem nenhum bipe = "parado sem movimentação"
 PRAZO_EXPED = 24     # 18/12 (Gisele): o HUB tem no máximo 24h para expedir o que chegou
 
 
-def buscar(e, agora, status, janela=(0, DIAS)):
+# 24/12: o Express passou a mostrar só os primeiros 1000 registros por consulta ("Exporte para ver mais"). Agora é UMA
+# exportação por janela (o botão Exportar da mesma tela), em vez de centenas de páginas. Colunas do arquivo -> campos:
+COLUNAS = {"Número do Waybill": "waybillNumber", "Status do Pacote": "status", "Último data de rastreio": "lastTrackTime",
+           "Último ponto de rastreio": "lastTrackSiteName", "Último rastreio": "lastTrackContent", "Estado do destinatário": "receiveState",
+           "Cidade do destinatário": "receiveCity", "Canal do cliente": "channel", "Nome do cliente": "customerName",
+           "Nome do Cliente Merchant": "merchantName", "Ponto de Pré-entrega": "preDeliverStationName",
+           "Entrada no centro nível 02": "transferInStorageTime", "Centro real de chegada": "transferSiteName",
+           "Horário em que deve ser entregue": "customerAgingEndTime"}
+STATUS_COD = {"Coletado": 3, "Recebido no hub": 6, "Expedido no hub": 7, "Recebido no ponto de entrega": 8, "Em rota de entrega": 9,
+              "Pedido com anomalia": 11, "Em devolução ao embarcador": 15, "Devolvido pelo ponto": 17, "Recebido na devolução": 18,
+              "Pacote armazenado": 29}
+NOME_TAREFA = "monitoramento da pontualidade"
+
+
+def exportar(e, agora, janela, destino, limite_min=45):
+    """Pede a exportação dos pacotes em aberto criados na janela, espera a tarefa e baixa o xlsx."""
     ini = (agora - dt.timedelta(days=janela[1])).strftime("%Y-%m-%d 00:00:00")
     fim = (agora - dt.timedelta(days=janela[0])).strftime("%Y-%m-%d 23:59:59")
-    status = status if isinstance(status, list) else [status]
+    antes = {t["id"] for t in e._tarefas()}
+    e._post("/admin/orderWaybillTimeRecord/export", {
+        "startTime": ini, "endTime": fim, "waybillNumberList": [], "scanOrderNumberList": [], "collectBagNumberList": [],
+        "transitBagNumberList": [], "orderNumberList": [], "timeType": 1, "siteBusinessModel": None, "providerType": 1,
+        "customerType": 1, "stateType": 0, "stateList": UFS, "waybillStatus": ABERTOS, "customerIds": [], "customerChannelList": [],
+        "isTimeOut": -1, "merchantCodeList": [], "regionId": "", "queryFields": list(COLUNAS.values()), "exportType": "CSV"}, timeout=300)
+    t0, meu, tarefa = time.time(), None, None
+    while time.time() - t0 < limite_min * 60:
+        time.sleep(15)
+        try:
+            tarefas = e._tarefas()
+        except SessaoExpirada:
+            raise
+        except Exception as ex:
+            log(f"lista de tarefas falhou ({str(ex)[:60]}), tentando de novo")
+            continue
+        if meu is None:   # a minha é a 1ª nova desta tela
+            novas = sorted(t["id"] for t in tarefas if t["id"] not in antes and NOME_TAREFA in (t.get("fileName") or ""))
+            meu = novas[0] if novas else None
+        tarefa = next((t for t in tarefas if t["id"] == meu), None)
+        if tarefa and tarefa["status"] not in (0, 1):
+            break
+    if not tarefa or tarefa.get("isFailed") or tarefa.get("status") != 2:
+        raise RuntimeError(f"exportação de {ini[:10]} a {fim[:10]} não terminou: {tarefa and (tarefa.get('status'), tarefa.get('failedMessage'))}")
+    for _ in range(5):   # o link pode demorar uns segundos depois do status 2
+        url = e.link_tarefa(tarefa)
+        if url:
+            break
+        time.sleep(10)
+    else:
+        raise RuntimeError("exportação pronta, mas sem link para baixar")
+    with requests.get(url, timeout=600, stream=True) as r:   # sem o token: o link já é assinado
+        r.raise_for_status()
+        with open(destino, "wb") as f:
+            for b in r.iter_content(1 << 20):
+                f.write(b)
+    log(f"exportação {ini[:10]} a {fim[:10]}: {tarefa.get('successCount')} de {tarefa.get('estimateCount')} pacotes em {round((time.time() - t0) / 60, 1)} min")
+    return int(tarefa.get("successCount") or 0)
 
-    def pagina(n):
-        corpo = {"params": {"startTime": ini, "endTime": fim, "waybillNumberList": [], "scanOrderNumberList": [],
-                            "collectBagNumberList": [], "transitBagNumberList": [], "orderNumberList": [], "timeType": 1,
-                            "siteBusinessModel": None, "providerType": 1, "customerType": 1, "stateType": 0, "stateList": UFS,
-                            "waybillStatus": status, "customerIds": [], "customerChannelList": [], "isTimeOut": -1,
-                            "merchantCodeList": [], "regionId": "", "queryFields": CAMPOS},
-                 "pageNumber": n, "pageSize": 1000}
-        for t in range(4):
-            try:
-                r = e._post("/admin/orderWaybillTimeRecord/page", corpo, timeout=240) or {}
-                return [{k: x.get(k) for k in CAMPOS} for x in (r.get("records") or [])], int(r.get("total") or 0)
-            except Exception as ex:
-                if t == 3:
-                    raise
-                log(f"status {status} página {n} falhou ({str(ex)[:80]}), tentando de novo")
-                time.sleep(10 * (t + 1))
 
-    recs, total = pagina(1)
-    npag = (total + 999) // 1000
-    with ThreadPoolExecutor(6) as ex:
-        for r, _ in ex.map(pagina, range(2, npag + 1)):
-            recs += r
-    log(f"status {status} criados entre {ini[:10]} e {fim[:10]} (destino na regional): {total} pacotes, lidos {len(recs)}")
-    return recs
+def ler_export(arq, esperado=None):
+    """xlsx -> lista de dicionários com os mesmos campos que a consulta devolvia."""
+    import openpyxl
+    wb = openpyxl.load_workbook(arq, read_only=True)
+    out = []
+    for ws in wb.worksheets:
+        ws.reset_dimensions()
+        it = ws.iter_rows(values_only=True)
+        cab = [str(c or "").split("(", 1)[-1].rstrip(")").strip() for c in next(it, [])]
+        campos = [COLUNAS.get(c) for c in cab]
+        falta = set(COLUNAS.values()) - set(campos)
+        if falta:
+            raise RuntimeError(f"exportação sem as colunas {sorted(falta)} (vieram: {cab})")
+        for l in it:
+            p = {k: (str(v).strip() or None) if v is not None else None for k, v in zip(campos, l) if k}
+            if not p.get("waybillNumber"):
+                continue
+            p["waybillStatus"] = STATUS_COD.get(p.get("status"))
+            txt = p.pop("lastTrackContent", None) or ""
+            p["lastTrackStatus"] = "warehouse_pack" if "unitizado" in txt else None
+            m = RX_LACRE.search(txt)
+            p["_prox"] = m.group(1).upper() if m else None      # lacrado num caminhão com destino a este site
+            out.append(p)
+    wb.close()
+    if esperado and len(out) < 0.98 * esperado:
+        raise RuntimeError(f"arquivo incompleto: {len(out)} de {esperado} pacotes")
+    return out
+
+
+def pacotes_abertos(e, agora):
+    prontos = [a for a in os.environ.get("HUB_ARQUIVOS", "").split(";") if a]   # teste com exportações já baixadas
+    if prontos:
+        return [p for a in prontos for p in ler_export(a)]
+    out = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for i, jan in enumerate(JANELAS):
+            arq = os.path.join(os.environ.get("HUB_GUARDAR") or tmp, f"abertos_{i}.xlsx")
+            n = exportar(e, agora, jan, arq)
+            out += ler_export(arq, n)
+    desconhecidos = {p["status"] for p in out if p["waybillStatus"] is None}
+    if desconhecidos:
+        log(f"AVISO: status sem código: {sorted(map(str, desconhecidos))}")
+    return out
 
 
 def caminhoes(e, agora):
@@ -123,12 +196,8 @@ def sem_movimentacao(abertos, agora, classe):
     def responsavel(p):
         st, site = p.get("waybillStatus"), str(p.get("lastTrackSiteName") or "").upper()
         if st == 7:   # lacrado num caminhão: quem tem que receber é o próximo site
-            try:
-                nd = json.loads(p.get("lastTrackNodeData") or "{}")
-                if nd.get("nextSiteName"):
-                    return str(nd["nextSiteName"]).upper()
-            except Exception:
-                pass
+            if p.get("_prox"):
+                return p["_prox"]
         if st in (8, 9, 11, 17) and p.get("preDeliverStationName"):
             return str(p["preDeliverStationName"]).upper()
         return site or "SEM SITE"
@@ -302,17 +371,23 @@ def montar(pacs, agora, vindo=(), cams=(), abertos=()):
 
     # ---------- 6. chegando: pacotes lacrados em outro site com destino a um HUB da regional ----------
     tmed = {k: sorted(v)[len(v) // 2] for k, v in transito.items()}
+    # 24/12: a exportação não traz a placa; ela vem do caminhão da mesma rota lacrado na mesma hora (até 10 min)
+    lacres = {}
+    for c in cams:
+        x = _dt(c.get("sealVehicleTime"))
+        if x and c.get("vehicleNumber"):
+            lacres.setdefault((str(c.get("loadSiteName") or "").upper(), str(c.get("nextSiteName") or "").upper()), []).append((x, c["vehicleNumber"]))
+    def placa(orig, hub, quando):
+        x = _dt(quando)
+        perto = min(((abs((x - q).total_seconds()), v) for q, v in lacres.get((orig, hub), [])), default=None) if x else None
+        return perto[1] if perto and perto[0] <= 600 else "sem placa"
     cheg = {}
     for p in vindo:
-        try:
-            nd = json.loads(p.get("lastTrackNodeData") or "{}")
-        except Exception:
-            nd = {}
-        hub, orig = str(nd.get("nextSiteName") or "").upper(), str(p.get("lastTrackSiteName") or "").upper()
-        if not eh_hub_nosso(hub) or hub == orig or not nd.get("vehicleNumber"):   # só o que já está lacrado num caminhão
+        hub, orig = p.get("_prox") or "", str(p.get("lastTrackSiteName") or "").upper()
+        if not eh_hub_nosso(hub) or hub == orig:   # só o que já está lacrado num caminhão
             continue
-        saiu = nd.get("dateTime") or p.get("lastTrackTime")
-        g = cheg.setdefault((orig, hub, nd.get("vehicleNumber"), str(saiu)[:13] + ":00"),
+        saiu = p.get("lastTrackTime")
+        g = cheg.setdefault((orig, hub, placa(orig, hub, saiu), str(saiu)[:13] + ":00"),
                             {"total": 0, "vencido": 0, "hoje": 0, "amanha": 0, "bases": {}})
         c = classe(p.get("customerAgingEndTime"))
         g["total"] += 1
@@ -393,11 +468,10 @@ def gravar(obj):
 def main():
     agora = dt.datetime.now(TZ)
     e = Express(session_file=os.environ.get("MANAGE_SESSAO", "MANAGE.json"))
-    # uma consulta por status (juntos, as páginas do fim passam de 300 e o Express devolve 504)
-    abertos = []
-    for jan in JANELAS:
-        for st in ABERTOS:
-            abertos += buscar(e, agora, st, jan)
+    abertos = pacotes_abertos(e, agora)
+    log(f"pacotes em aberto com destino na regional: {len(abertos)}")
+    if len(abertos) < 50000:   # normal: 300 a 450 mil
+        sys.exit("exportação muito menor que o normal: NADA foi gravado")
     pacs = [p for p in abertos if p.get("waybillStatus") == 6 and eh_hub_nosso(p.get("lastTrackSiteName"))]
     vindo = [p for p in abertos if p.get("waybillStatus") == 7]
     cams = caminhoes(e, agora)
