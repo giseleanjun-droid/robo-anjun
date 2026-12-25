@@ -695,7 +695,7 @@ def calcular_backlog(df, hoje=None, perdas_reais=None):
     # e a fórmula da própria planilha monta o link do WhatsApp (ver planilha_base.aba_bl_pacotes).
     plataforma = t["emb"].str.title().replace({"N/d": "N/D"})
     mensagem = (
-        "Olá, " + t["destinatario"] + "!\n"
+        "Olá" + (", " + t["destinatario"]).where(t["destinatario"] != "N/D", "") + "!\n"
         "Faço parte da equipe de parceiros da Anjun Express, transportadora responsável pela entrega do seu pedido.\n"
         "O motivo do meu contato é para falarmos a respeito do pedido " + t["waybill"] + ",\n"
         "do qual foi aberto uma reclamação.\n\n"

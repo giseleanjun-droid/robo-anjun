@@ -74,17 +74,15 @@ def definir_acareacoes(srm, inicio, fim, log=print):
 CONTATOS_SRM = {}   # waybill -> telefone (só dígitos) - ver definir_contatos_srm()
 
 
-def definir_contatos_srm(srm, waybills, log=print, limite_novos=800, express=None):
-    """Telefone do destinatário direto da API - de preferência pelo Express (uma chamada só já traz
-    o cifrado de vários pedidos de uma vez; ver API/express_api.py), com o SRM como reserva
-    (packageInfoLimit, 1 chamada por waybill - mais lento e mais perto da trava) só quando a sessão
-    do Express ainda não estiver configurada ou falhar. Guarda num cache (persistido entre rodadas
-    pelo actions/cache) pra só buscar quem ainda não foi buscado - cada rodada só paga o custo dos novos."""
+def definir_contatos_srm(srm, waybills, log=print):
+    """Telefone do destinatário pela exportação oficial do SRM ("Exportar dados dos destinatários"): uma
+    chamada só por rodada. Guarda num cache (actions/cache) pra só pedir quem ainda não foi buscado.
+    24/12: o SRM tirou essa exportação do ar e passou a limitar a consulta de contato pacote a pacote ("Operações
+    muito frequentes"). O robô NÃO consulta mais um por um (nem SRM, nem Express): isso pode travar a tela das pessoas."""
     global CONTATOS_SRM
     cache = _cache_ler("contatos") or {}
     novos = [wb for wb in dict.fromkeys(w for w in waybills if w) if wb not in cache]
     if novos and srm is not None:
-        # 02/12: 1º caminho = "Exportar dados dos destinatários" do SRM (uma exportação só, até 100 mil AJs)
         try:
             import tempfile
             lote = srm.telefones_lote(novos[:100000], tempfile.mkdtemp(prefix="dest_"))
@@ -92,30 +90,8 @@ def definir_contatos_srm(srm, waybills, log=print, limite_novos=800, express=Non
             if lote:
                 cache.update(lote)
                 _cache_salvar("contatos", cache)
-                novos = [wb for wb in novos if wb not in cache]
         except Exception as e:
-            log(f"   [MATRIZ] contatos (exportação de destinatários): erro ({e}) - tentando Express/SRM")
-    if novos:
-        alvo = novos[:limite_novos]
-        achados = {}
-        if express is not None:
-            try:
-                achados = express.telefones(alvo)
-                log(f"   [MATRIZ] contatos (Express): {len(achados)}/{len(alvo)} novos")
-            except Exception as e:
-                log(f"   [MATRIZ] contatos Express: erro ({e}) - tentando SRM")
-        faltam = [wb for wb in alvo if wb not in achados]
-        if faltam and srm is not None:
-            try:
-                extra = srm.telefones(faltam)
-                achados.update(extra)
-                log(f"   [MATRIZ] contatos (SRM, reserva): {len(extra)}/{len(faltam)}")
-            except Exception as e:
-                log(f"   [MATRIZ] contatos SRM: erro buscando novos ({e})")
-        if achados:
-            cache.update(achados)
-            _cache_salvar("contatos", cache)
-        log(f"   [MATRIZ] contatos: {len(achados)}/{len(alvo)} novos (fila: {max(0, len(novos) - len(alvo))}) · cache total {len(cache)}")
+            log(f"   [MATRIZ] contatos: exportação de destinatários indisponível no SRM ({e}) - sem telefone nesta rodada")
     CONTATOS_SRM = cache
 
 
@@ -505,9 +481,9 @@ def publicar(svc, sessao, pasta, enviar, completo, log=print, srm=None, express=
     else:
         log(f"   [MATRIZ] planilha '{NOME_GRUPOS}' não existe ainda - mensagens sem grupo")
 
-    if srm is not None or express is not None:
+    if srm is not None:
         try:
-            definir_contatos_srm(srm, B["lista"]["Waybill"].tolist(), log, express=express)
+            definir_contatos_srm(srm, B["lista"]["Waybill"].tolist(), log)
         except Exception as e:
             log(f"   [MATRIZ] contatos: não buscados ({e})")
     try:
