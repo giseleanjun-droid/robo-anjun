@@ -40,6 +40,13 @@ jobs:
       - name: FIFO / FEFO dos HUBs
         working-directory: robo
         run: python -u hub_fifo.py
+      # 28/12: SLA por base pelo Express (dias que já passaram, até 8 por rodada). Se falhar, não derruba o FIFO.
+      - name: SLA por base (Express)
+        if: success()
+        continue-on-error: true
+        timeout-minutes: 40
+        working-directory: robo
+        run: python -u sla_express.py
       - name: Apagar segredos
         if: always()
         run: rm -rf /tmp/segredos

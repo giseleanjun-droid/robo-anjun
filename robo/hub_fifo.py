@@ -31,6 +31,7 @@ UFS = ["AC", "MS", "MT", "TO", "RO", "GO", "DF"]
 PASTA_SLA = os.environ.get("PASTA_SLA", "1TbyGzripz0UWUOeLjuy0qbyVToOt3uyi")
 ARQ = "_HUB_FIFO.json"
 ARQ_SEMBIPE = "_DASH_SEMBIPE.json"
+ARQ_BASES = "_EXPRESS_BASES.json"     # 28/12: backlog das BASES pelo Express, AJ por AJ (Dash Master)
 DIAS = 30            # a consulta aceita no máximo 31 dias (data de criação do pedido)
 LISTA_MAX = 400      # pacotes por base em cada ordem (FEFO e FIFO); o resto só entra nos totais
 TZ = ZoneInfo("America/Sao_Paulo")
@@ -64,22 +65,31 @@ COLUNAS = {"Número do Waybill": "waybillNumber", "Status do Pacote": "status", 
            "Nome do Cliente Merchant": "merchantName", "Ponto de Pré-entrega": "preDeliverStationName",
            "Entrada no centro nível 02": "transferInStorageTime", "Centro real de chegada": "transferSiteName",
            "Horário em que deve ser entregue": "customerAgingEndTime"}
+# 28/12 (Dash Master): colunas a mais. O nome no arquivo pode variar, por isso vale o texto em chinês OU em português; se faltar, a rodada segue.
+COL_EXTRA = {"dispatchReceiptTime": ("网点入库时间", "Tempo de inbound no ponto"), "startDeliveryTime": ("首派时间", "Tempo de entrega primeira"),
+             "lastDeliveryTime": ("网点派件时间", "Horário de Entrega do Ponto"), "deliveredTime": ("签收时间", "Hora da assinatura"),
+             "delivererName": ("派送员", "Entregador"), "deliveryFailedReason": ("问题件原因", "Motivo do problema"),
+             "deliverStationName": ("实际派送网点", "Ponto de entrega"), "transferOutStorageTime": ("二级分拨发件时间", "Saída do centro nível 02")}
+CAMPOS_HUB = list(COLUNAS.values()) + ["dispatchReceiptTime", "startDeliveryTime", "lastDeliveryTime", "delivererName", "deliveryFailedReason"]
 STATUS_COD = {"Coletado": 3, "Recebido no hub": 6, "Expedido no hub": 7, "Recebido no ponto de entrega": 8, "Em rota de entrega": 9,
               "Pedido com anomalia": 11, "Em devolução ao embarcador": 15, "Devolvido pelo ponto": 17, "Recebido na devolução": 18,
               "Pacote armazenado": 29}
 NOME_TAREFA = "monitoramento da pontualidade"
 
 
-def exportar(e, agora, janela, destino, limite_min=45):
+def exportar(e, agora, janela, destino, limite_min=45, por_prazo=None, campos=None):
     """Pede a exportação dos pacotes em aberto criados na janela, espera a tarefa e baixa o xlsx."""
-    ini = (agora - dt.timedelta(days=janela[1])).strftime("%Y-%m-%d 00:00:00")
-    fim = (agora - dt.timedelta(days=janela[0])).strftime("%Y-%m-%d 23:59:59")
+    if por_prazo:      # sla_express.py: todos os pacotes cujo prazo cai nestes dias, abertos ou não
+        ini, fim = f"{por_prazo[0]} 00:00:00", f"{por_prazo[1]} 23:59:59"
+    else:
+        ini = (agora - dt.timedelta(days=janela[1])).strftime("%Y-%m-%d 00:00:00")
+        fim = (agora - dt.timedelta(days=janela[0])).strftime("%Y-%m-%d 23:59:59")
     antes = {t["id"] for t in e._tarefas()}
     e._post("/admin/orderWaybillTimeRecord/export", {
         "startTime": ini, "endTime": fim, "waybillNumberList": [], "scanOrderNumberList": [], "collectBagNumberList": [],
-        "transitBagNumberList": [], "orderNumberList": [], "timeType": 1, "siteBusinessModel": None, "providerType": 1,
-        "customerType": 1, "stateType": 0, "stateList": UFS, "waybillStatus": ABERTOS, "customerIds": [], "customerChannelList": [],
-        "isTimeOut": -1, "merchantCodeList": [], "regionId": "", "queryFields": list(COLUNAS.values()), "exportType": "CSV"}, timeout=300)
+        "transitBagNumberList": [], "orderNumberList": [], "timeType": 12 if por_prazo else 1, "siteBusinessModel": None, "providerType": 1,
+        "customerType": 1, "stateType": 0, "stateList": UFS, "waybillStatus": [] if por_prazo else ABERTOS, "customerIds": [], "customerChannelList": [],
+        "isTimeOut": -1, "merchantCodeList": [], "regionId": "", "queryFields": campos or CAMPOS_HUB, "exportType": "CSV"}, timeout=300)
     t0, meu, tarefa = time.time(), None, None
     while time.time() - t0 < limite_min * 60:
         time.sleep(15)
@@ -114,7 +124,7 @@ def exportar(e, agora, janela, destino, limite_min=45):
     return int(tarefa.get("successCount") or 0)
 
 
-def ler_export(arq, esperado=None):
+def ler_export(arq, esperado=None, pedidos=None):
     """xlsx -> lista de dicionários com os mesmos campos que a consulta devolvia."""
     import openpyxl
     wb = openpyxl.load_workbook(arq, read_only=True)
@@ -122,9 +132,13 @@ def ler_export(arq, esperado=None):
     for ws in wb.worksheets:
         ws.reset_dimensions()
         it = ws.iter_rows(values_only=True)
-        cab = [str(c or "").split("(", 1)[-1].rstrip(")").strip() for c in next(it, [])]
-        campos = [COLUNAS.get(c) for c in cab]
-        falta = set(COLUNAS.values()) - set(campos)
+        bruto = [str(c or "").replace("（", "(").replace("）", ")") for c in next(it, [])]
+        cab = [c.split("(", 1)[-1].rstrip(")").strip() for c in bruto]
+        campos = [COLUNAS.get(c) or next((k for k, v in COL_EXTRA.items() if z.split("(", 1)[0].strip() == v[0] or c == v[1]), None) for c, z in zip(cab, bruto)]
+        falta = (set(COLUNAS.values()) & set(pedidos or COLUNAS.values())) - set(campos)
+        sem = set(pedidos or CAMPOS_HUB) - set(campos) - falta
+        if sem:
+            log(f"AVISO: o arquivo veio sem {sorted(sem)}; colunas: {cab}")
         if falta:
             raise RuntimeError(f"exportação sem as colunas {sorted(falta)} (vieram: {cab})")
         for l in it:
@@ -209,6 +223,43 @@ def sem_bipe_colunas(lista, agora):
         col["p"].append(prazo)
         col["v"].append(1 if classe == "vencido" else 0)
     return {"gerado": agora.strftime("%d/%m/%Y %H:%M"), "n": len(lista), "dic": dic, "col": col}
+
+
+NA_BASE = (8, 9, 11, 29)     # recebido na base, em rota, com problema, armazenado
+
+
+def bases_colunas(abertos, agora):
+    """28/12 (Gisele: "foca no Express"): tudo o que está na mão das bases agora. Em colunas e com dicionário; datas em dias até hoje."""
+    hoje = agora.date()
+    dic, pos = {k: [] for k in "bucmtf"}, {k: {} for k in "bucmtf"}
+    col = {k: [] for k in ("w", "b", "u", "c", "m", "s", "a", "p", "l", "t", "f", "g")}
+
+    def cod(k, v):
+        v = str(v or "").strip()
+        if v not in pos[k]:
+            pos[k][v] = len(dic[k])
+            dic[k].append(v)
+        return pos[k][v]
+
+    def dias(x):
+        x = _dt(x)
+        return (hoje - x.date()).days if x else None
+
+    vindo = {}
+    for p in abertos:
+        st, base = p.get("waybillStatus"), str(p.get("preDeliverStationName") or "SEM BASE").upper()
+        if st == 7 and p.get("_prox") and "-W-" in p["_prox"]:      # lacrado no caminhão a caminho da base
+            v = vindo.setdefault(p["_prox"], [0, 0])
+            v[0] += 1
+            v[1] += (dias(p.get("lastTrackTime")) or 0) >= 2        # saiu há 2 dias ou mais e a base não bipou
+        if st not in NA_BASE:
+            continue
+        chegou = dias(p.get("dispatchReceiptTime"))
+        for k, v in (("w", p["waybillNumber"]), ("b", cod("b", base)), ("u", cod("u", p.get("receiveState"))), ("c", cod("c", embarcador(p))),
+                     ("m", cod("m", p.get("receiveCity"))), ("s", st), ("a", chegou), ("p", dias(p.get("customerAgingEndTime"))), ("l", dias(p.get("lastTrackTime"))),
+                     ("t", cod("t", p.get("delivererName"))), ("f", cod("f", (p.get("deliveryFailedReason") or "")[:60])), ("g", 1 if p.get("startDeliveryTime") else 0)):
+            col[k].append(v)
+    return {"gerado": agora.strftime("%d/%m/%Y %H:%M"), "hoje": hoje.isoformat(), "n": len(col["w"]), "dic": dic, "col": col, "vindo": [[k] + v for k, v in vindo.items()]}
 
 
 def sem_movimentacao(abertos, agora, classe):
@@ -469,12 +520,16 @@ def montar(pacs, agora, vindo=(), cams=(), abertos=()):
                          "d": chegando, "antigos": [[o, h, n, c] for (o, h), (n, c) in sorted(antigos.items(), key=lambda z: -z[1][0])]}}
 
 
-def gravar(obj):
+def drive():
     from google.oauth2 import service_account
     from googleapiclient.discovery import build
-    from googleapiclient.http import MediaIoBaseUpload
     cred = service_account.Credentials.from_service_account_file(os.environ["DRIVE_TOKEN"], scopes=["https://www.googleapis.com/auth/drive"])
-    svc = build("drive", "v3", credentials=cred, cache_discovery=False)
+    return build("drive", "v3", credentials=cred, cache_discovery=False)
+
+
+def gravar(obj):
+    from googleapiclient.http import MediaIoBaseUpload
+    svc = drive()
     q = f"'{PASTA_SLA}' in parents and name = '{ARQ}' and trashed = false"
     f = svc.files().list(q=q, fields="files(id)", supportsAllDrives=True, includeItemsFromAllDrives=True).execute()["files"]
     if not f:
@@ -500,19 +555,21 @@ def gravar(obj):
                 porresp[r] = porresp.get(r, 0) + n
         hist.append({"quando": obj["gerado"], "por_faixa": sm["por_faixa"], "ge3_resp": porresp})
         obj["semmov_hist"] = hist[-40:]
-    tudo = (obj.get("semmov") or {}).pop("_tudo", None)   # vai em arquivo separado: so a Dash Master le, e so quando abrem a aba
-    if tudo:
+    # arquivos separados: só a Dash Master lê, e só quando abrem a aba
+    for nome, tudo in ((ARQ_SEMBIPE, (obj.get("semmov") or {}).pop("_tudo", None)), (ARQ_BASES, obj.pop("_bases", None))):
+        if not tudo:
+            continue
         try:
-            q = f"'{PASTA_SLA}' in parents and name = '{ARQ_SEMBIPE}' and trashed = false"
+            q = f"'{PASTA_SLA}' in parents and name = '{nome}' and trashed = false"
             g = svc.files().list(q=q, fields="files(id)", supportsAllDrives=True, includeItemsFromAllDrives=True).execute()["files"]
             if g:
                 c2 = io.BytesIO(json.dumps(tudo, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
                 svc.files().update(fileId=g[0]["id"], media_body=MediaIoBaseUpload(c2, mimetype="application/json"), supportsAllDrives=True).execute()
-                log(f"{ARQ_SEMBIPE} gravado ({tudo['n']} pacotes, {c2.getbuffer().nbytes // 1024} KB)")
+                log(f"{nome} gravado ({tudo['n']} pacotes, {c2.getbuffer().nbytes // 1024} KB)")
             else:
-                log(f"{ARQ_SEMBIPE} ainda nao existe (a Dash Master cria)")
+                log(f"{nome} ainda nao existe (a Dash Master cria)")
         except Exception as ex:
-            log(f"{ARQ_SEMBIPE}: falhou ({str(ex)[:100]})")
+            log(f"{nome}: falhou ({str(ex)[:100]})")
     corpo = io.BytesIO(json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
     svc.files().update(fileId=f[0]["id"], media_body=MediaIoBaseUpload(corpo, mimetype="application/json"),
                        supportsAllDrives=True).execute()
@@ -530,6 +587,11 @@ def main():
     vindo = [p for p in abertos if p.get("waybillStatus") == 7]
     cams = caminhoes(e, agora)
     obj = montar(pacs, agora, vindo, cams, abertos)
+    try:
+        obj["_bases"] = bases_colunas(abertos, agora)
+        log(f"na mão das bases: {obj['_bases']['n']} pacotes")
+    except Exception as ex:
+        log(f"backlog das bases: falhou ({str(ex)[:120]})")
     # 18/12: "🚨 Erros encontrados" nas cargas que chegam nos HUBs (sem lacre, sem abertura, sem bipe, etiqueta duplicada...)
     try:
         import hub_erros
