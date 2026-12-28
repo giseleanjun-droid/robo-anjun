@@ -30,6 +30,7 @@ from API.express_api import Express, SessaoExpirada
 UFS = ["AC", "MS", "MT", "TO", "RO", "GO", "DF"]
 PASTA_SLA = os.environ.get("PASTA_SLA", "1TbyGzripz0UWUOeLjuy0qbyVToOt3uyi")
 ARQ = "_HUB_FIFO.json"
+ARQ_SEMBIPE = "_DASH_SEMBIPE.json"
 DIAS = 30            # a consulta aceita no máximo 31 dias (data de criação do pedido)
 LISTA_MAX = 400      # pacotes por base em cada ordem (FEFO e FIFO); o resto só entra nos totais
 TZ = ZoneInfo("America/Sao_Paulo")
@@ -187,6 +188,29 @@ def embarcador(p):
     return str(p.get("channel") or p.get("customerName") or "–").upper()
 
 
+def sem_bipe_colunas(lista, agora):
+    """28/12 (Dash Master): todas as AJ sem bipe ha 3+ dias, em colunas e com dicionario, para o arquivo ficar leve."""
+    dic, col = {k: [] for k in ("r", "e", "c", "b", "m")}, {k: [] for k in ("w", "r", "e", "c", "b", "m", "u", "d", "p", "v")}
+    pos = {k: {} for k in dic}
+
+    def cod(k, v):
+        v = str(v or "")
+        if v not in pos[k]:
+            pos[k][v] = len(dic[k])
+            dic[k].append(v)
+        return pos[k][v]
+
+    for w, resp, _, etapa, cli, base, ult, dias, prazo, classe, cidade, _ in lista:
+        for k, v in (("r", resp), ("e", etapa), ("c", cli), ("b", base), ("m", cidade)):
+            col[k].append(cod(k, v))
+        col["w"].append(w)
+        col["u"].append(str(ult or "")[:16])
+        col["d"].append(dias)
+        col["p"].append(prazo)
+        col["v"].append(1 if classe == "vencido" else 0)
+    return {"gerado": agora.strftime("%d/%m/%Y %H:%M"), "n": len(lista), "dic": dic, "col": col}
+
+
 def sem_movimentacao(abertos, agora, classe):
     """Todos os pacotes em aberto com destino na regional: dias sem nenhuma atualização de rastreio, por faixa."""
     hoje = agora.date()
@@ -240,7 +264,7 @@ def sem_movimentacao(abertos, agora, classe):
             "c": ["responsavel", "etapa", "cliente", "faixa", "qtd", "vencidos"],
             "d": [[r, e, c, f, n, v] for (r, e, c, f), (n, v) in agg.items()],
             "lista_c": ["waybill", "responsavel", "ultimo_site", "etapa", "cliente", "base", "ultimo_bipe", "dias", "prazo", "classe", "cidade", "uf"],
-            "lista": enxuta}
+            "lista": enxuta, "_tudo": sem_bipe_colunas(lista, agora)}
 
 
 def montar(pacs, agora, vindo=(), cams=(), abertos=()):
@@ -476,6 +500,19 @@ def gravar(obj):
                 porresp[r] = porresp.get(r, 0) + n
         hist.append({"quando": obj["gerado"], "por_faixa": sm["por_faixa"], "ge3_resp": porresp})
         obj["semmov_hist"] = hist[-40:]
+    tudo = (obj.get("semmov") or {}).pop("_tudo", None)   # vai em arquivo separado: so a Dash Master le, e so quando abrem a aba
+    if tudo:
+        try:
+            q = f"'{PASTA_SLA}' in parents and name = '{ARQ_SEMBIPE}' and trashed = false"
+            g = svc.files().list(q=q, fields="files(id)", supportsAllDrives=True, includeItemsFromAllDrives=True).execute()["files"]
+            if g:
+                c2 = io.BytesIO(json.dumps(tudo, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+                svc.files().update(fileId=g[0]["id"], media_body=MediaIoBaseUpload(c2, mimetype="application/json"), supportsAllDrives=True).execute()
+                log(f"{ARQ_SEMBIPE} gravado ({tudo['n']} pacotes, {c2.getbuffer().nbytes // 1024} KB)")
+            else:
+                log(f"{ARQ_SEMBIPE} ainda nao existe (a Dash Master cria)")
+        except Exception as ex:
+            log(f"{ARQ_SEMBIPE}: falhou ({str(ex)[:100]})")
     corpo = io.BytesIO(json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
     svc.files().update(fileId=f[0]["id"], media_body=MediaIoBaseUpload(corpo, mimetype="application/json"),
                        supportsAllDrives=True).execute()

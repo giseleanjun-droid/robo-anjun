@@ -143,14 +143,19 @@ FIM_ACAREACAO = (dt.date.today() + dt.timedelta(days=90)).isoformat()   # 21/12:
 
 
 def periodos_backlog():
-    """Mes passado completo + mes atual ate ontem (nunca mistura meses)."""
+    """Mes passado + mes atual ate ontem, sem misturar meses.
+    28/12: de tarde o SRM trava ao exportar o mes inteiro (20 min de espera e nada). Em pedacos de ate 7 dias sai em ~1 min cada.
+    Mes que acabou ha mais de 14 dias ja tem pouco backlog: vai inteiro."""
     hoje = hoje_rodada()
-    ini_mes = hoje.replace(day=1)
+    ini_mes, ontem = hoje.replace(day=1), hoje - dt.timedelta(days=1)
     fim_ant = ini_mes - dt.timedelta(days=1)
-    saida = [(fim_ant.replace(day=1).isoformat(), fim_ant.isoformat())]
-    ontem = hoje - dt.timedelta(days=1)
-    if ontem >= ini_mes:
-        saida.append((ini_mes.isoformat(), ontem.isoformat()))
+    saida = []
+    for ini, fim in [(fim_ant.replace(day=1), fim_ant), (ini_mes, ontem)]:
+        passo = 40 if (hoje - fim).days > 14 else 7
+        while ini <= fim:
+            ate = min(fim, ini + dt.timedelta(days=passo - 1))
+            saida.append((ini.isoformat(), ate.isoformat()))
+            ini = ate + dt.timedelta(days=1)
     return saida
 
 
