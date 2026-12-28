@@ -172,6 +172,9 @@ def atualizar_planilha(arquivo, pasta_id: str, nome: str, tentativas: int = 4) -
                 return existente
             ultimo_erro = e
             print(f"   [DRIVE] tentativa {n}/{tentativas} falhou: {e}")
+            # 28/12: BACKLOG caiu 4x aqui (conexão parada ~50 min esperando o SRM): cada nova tentativa abre conexão nova
+            global _servico
+            _servico = None
             time.sleep(10 * n)
     raise RuntimeError(f"nao consegui gravar a planilha {nome}: {ultimo_erro}")
 
