@@ -207,10 +207,11 @@ class SRM:
                 return out
             pag += 1
 
-    def acareacoes(self, inicio, fim):
+    def acareacoes(self, inicio, fim, todas=False):
         """Tratamento de Acareação (Fake delivery / Reclamação Comercial / Reclame Aqui), filtrado pela data
         de vencimento (abortTime) - /admin/complaintWorkOrder/getPage. 'inicio'/'fim' em "YYYY-MM-DD".
-        Só devolve os casos ainda ABERTOS (closedLoopTime vazio - a base ainda precisa validar)."""
+        Só devolve os casos ainda ABERTOS (closedLoopTime vazio - a base ainda precisa validar);
+        todas=True devolve também os finalizados (28/12, Dash Master: a mesma consulta, sem nada a mais no SRM)."""
         params = {"testData": 1, "registerTime": None, "registerTimeEnd": None, "newReplyTime": None, "newReplyTimeEnd": None,
                   "abortTime": f"{inicio} 00:00:00", "abortTimeEnd": f"{fim} 23:59:59",
                   "delivererReplyTimeStart": None, "delivererReplyTimeEnd": None, "waybillNumberList": [], "scanNumberList": []}
@@ -222,7 +223,7 @@ class SRM:
             if len(recs) < 1000:
                 break
             pag += 1
-        return [r for r in out if not r.get("closedLoopTime")]
+        return out if todas else [r for r in out if not r.get("closedLoopTime")]
 
     def exportar_perdas(self, inicio, fim, destino, is_test=1, timeout_min=20):
         """Centro de Gestão > Gestão da Qualidade > Controle de Perdas > "Exportar" (02/12): o mesmo arquivo que

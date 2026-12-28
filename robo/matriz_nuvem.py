@@ -41,6 +41,7 @@ PLANILHA_MIME = "application/vnd.google-apps.spreadsheet"
 
 _RES = {"SLA": [], "BACKLOG": []}
 PERDAS_REAIS = {}   # waybill -> {"valor","data","tipo"} - ver definir_perdas_reais()
+ACAR_TODAS = []      # 28/12: abertas + finalizadas, para a Dash Master do diretor (_acar_resumo)
 ACAREACOES = []      # registros abertos do Tratamento de Acareação - ver definir_acareacoes()
 
 
@@ -62,12 +63,13 @@ def definir_perdas_reais(srm, inicio, fim, log=print):
 def definir_acareacoes(srm, inicio, fim, log=print):
     """Busca os casos ABERTOS do Tratamento de Acareação (Fake delivery/Reclamação Comercial/Reclame Aqui)
     para a aba de cada base. 'inicio'/'fim' em "YYYY-MM-DD"."""
-    global ACAREACOES
+    global ACAREACOES, ACAR_TODAS
     try:
-        ACAREACOES = srm.acareacoes(inicio, fim)
+        ACAR_TODAS = srm.acareacoes(inicio, fim, todas=True)
+        ACAREACOES = [r for r in ACAR_TODAS if not r.get("closedLoopTime")]
         log(f"   [MATRIZ] Acareação (SRM): {len(ACAREACOES)} casos abertos ({inicio} a {fim})")
     except Exception as e:
-        ACAREACOES = []
+        ACAREACOES = ACAR_TODAS = []
         log(f"   [MATRIZ] Acareação (SRM): não lida ({e})")
 
 
@@ -370,7 +372,39 @@ def montar_extra(S, B, hist):
         "sessoes": _sessoes(),
         # 21/12: acareações em PROCESSAMENTO (a base já respondeu, falta a análise) -> lista no grupo DF-71 às 15h
         "acar_proc": _acar_proc(),
+        "acar": _acar_resumo(ACAR_TODAS),
     }
+
+
+ACAR_TIPOS = {0: "Suspeita de perda", 1: "Fake delivery", 2: "Itens errados ou faltantes", 3: "Itens danificados", 4: "Reclamação comercial", 5: "Reclame Aqui"}
+# resultado do tratamento, com os nomes da tela do SRM (dicionário da própria tela, conferido em 28/12)
+ACAR_RESULT = {0: "Fake delivery", 1: "Acareação válida", 2: "Extravio", 3: "Falta item", 5: "Produto não corresponde", 6: "Dados do destinatário errados", 7: "Sem resposta no prazo",
+               8: "Resposta inválida", 10: "Perda confirmada", 11: "Rastreamento atualizado", 12: "Procedente", 13: "Improcedente"}
+ACAR_RUINS = {0, 2, 3, 7, 8, 10, 12}
+
+
+def _acar_resumo(todas):
+    """28/12: acareações para a Dash Master. ab = abertas, uma a uma; fe = finalizadas somadas; ru = finalizadas com
+    resultado ruim no mês atual, uma a uma. Sem nome, telefone nem texto do cliente."""
+    if not todas:
+        return None
+    mes, ab, fe, ru = motor.agora().strftime("%Y-%m"), [], {}, []
+    for r in todas:
+        base, tipo = r.get("siteName") or "", ACAR_TIPOS.get(r.get("workOrderType"), "Outro")
+        aj = r.get("waybillNumber") or r.get("scanNumber") or ""
+        if not r.get("closedLoopTime"):
+            if str(r.get("processingState")) != "3":   # 3 = cancelada
+                ab.append([base, aj, tipo, int(r.get("processingState") or 0), str(r.get("createTime") or "")[:10], str(r.get("abortTime") or "")[:10],
+                           1 if (r.get("newReplyTime") or r.get("delivererReplyTime")) else 0])
+            continue
+        res, fim = r.get("processingResult"), str(r.get("closedLoopTime"))[:10]
+        k = (base, tipo, ACAR_RESULT.get(res, "Outro resultado"), fim[:7])
+        fe[k] = fe.get(k, 0) + 1
+        if res in ACAR_RUINS and fim[:7] == mes:
+            ru.append([base, aj, tipo, ACAR_RESULT[res], fim])
+    ab.sort(key=lambda x: (x[5], x[0]))
+    ru.sort(key=lambda x: x[4], reverse=True)
+    return {"gerado": motor.agora().strftime("%d/%m/%Y %H:%M"), "ab": ab, "fe": [list(k) + [v] for k, v in fe.items()], "ru": ru[:4000], "ru_total": len(ru)}
 
 
 def _acar_proc():
