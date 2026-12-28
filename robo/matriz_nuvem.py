@@ -355,7 +355,7 @@ def montar_extra(S, B, hist):
                      {"km": 0, "media_dia": 1}),
         "entradas": _tab(e, ["uf", "hub", "base", "dia", "recebidos", "apos_corte", "primeira", "ultima"], {"primeira": 2, "ultima": 2}),
         "reinc": _tab(S.get("reinc"), ["uf", "base", "tipo", "nome", "dias", "pacotes"]),
-        "diario": _tab(di, ["uf", "base", "dia", "dem", "suc", "dem_ap9", "suc_ap9", "dem_ne", "suc_ne", "recebido", "recebido_apos9"]),
+        "diario": _tab(di, ["uf", "base", "dia", "dem", "suc", "dem_ap9", "suc_ap9", "dem_ne", "suc_ne", "recebido", "recebido_apos9", "demb", "sucb"]),   # demb/sucb: SLA Base por dia (calendário da Dash Master)
         "hist": _tab(hist, ["data", "uf", "base", "sla_a_ontem", "sla_b_ontem", "sla_a_mes", "sla_b_mes", "atrasado", "bl_total",
                             "bl_extravio", "bl_perdas", "bl_valor_perdas"]
                      + [c for c in ("bl_vencidos", "bl_valor", "tiktok_aberto") if hist is not None and c in hist.columns]),
