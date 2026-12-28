@@ -9,6 +9,7 @@ Também (18/12): chegou vencido x venceu no HUB, ritmo por turno, corte de saíd
 erros de destino e o que está chegando (status 7 lacrado com destino a um HUB da regional + /admin/loadUnloadSum).
   - prazo do cliente (FEFO) ........ customerAgingEndTime
   - base de destino ................ preDeliverStationName
+28/12 (Gisele): embarcador (canal do cliente) em tudo: "resumo_emb" = os mesmos números do resumo por HUB x base x embarcador.
 Grava _HUB_FIFO.json na pasta do SLA (o arquivo é criado pelo Painel HUB; a conta de serviço só atualiza).
 O Painel HUB (Apps Script) mostra a aba "📦 FIFO / FEFO".
 """
@@ -182,6 +183,10 @@ def _dt(s):
         return None
 
 
+def embarcador(p):
+    return str(p.get("channel") or p.get("customerName") or "–").upper()
+
+
 def sem_movimentacao(abertos, agora, classe):
     """Todos os pacotes em aberto com destino na regional: dias sem nenhuma atualização de rastreio, por faixa."""
     hoje = agora.date()
@@ -211,7 +216,7 @@ def sem_movimentacao(abertos, agora, classe):
         f = faixa(dias)
         resp = responsavel(p)
         etapa = p.get("status") or str(p.get("waybillStatus"))
-        cli = str(p.get("channel") or p.get("customerName") or "–").upper()
+        cli = embarcador(p)
         c = classe(p.get("customerAgingEndTime"))
         k = (resp, etapa, cli, f)
         a = agg.setdefault(k, [0, 0])
@@ -270,31 +275,39 @@ def montar(pacs, agora, vindo=(), cams=(), abertos=()):
                 "Fora da área do HUB" if hub in AREA_HUB and uf_b not in AREA_HUB[hub] else "")
         p["_err"] = tipo
         if tipo:
-            erros.append([tipo, p["waybillNumber"], hub, base, uf_end, p.get("receiveCity"), (p.get("customerAgingEndTime") or "")[:10], p["_c"], p["_ch"]])
+            erros.append([tipo, p["waybillNumber"], hub, base, uf_end, p.get("receiveCity"), (p.get("customerAgingEndTime") or "")[:10], p["_c"], p["_ch"], embarcador(p)])
         if p["_sb"] is not None and p["_sb"] >= LIM_PARADO:
             parados.append([p["waybillNumber"], hub, base, p.get("lastTrackTime"), p["_sb"], "ensacado" if p["_ens"] else "não separado",
-                            (p.get("customerAgingEndTime") or "")[:10], p["_c"], p.get("receiveCity")])
+                            (p.get("customerAgingEndTime") or "")[:10], p["_c"], p.get("receiveCity"), embarcador(p)])
         grupos.setdefault((hub, base), []).append(p)
 
     COLS = ["hub", "base", "uf", "total", "vencido", "hoje", "amanha", "semana", "depois", "sem_prazo",
             "chegada_mais_antiga", "horas_max", "horas_media", "prazo_mais_proximo",
             "venc_chegou", "venc_no_hub", "ensacados", "parados", "erros", "acima_24h", "acima_48h"]
-    resumo, listas = [], {}
+    resumo, resumo_emb, listas = [], [], {}
     ordem_fefo = {"vencido": 0, "hoje": 1, "amanha": 2, "semana": 3, "depois": 4, "sem_prazo": 5}
-    for (hub, base), L in grupos.items():
+
+    def numeros(hub, base, L):   # uma linha com as colunas COLS
         hs = [p["_h"] for p in L if p["_h"] is not None]
         cont = {k: 0 for k in ordem_fefo}
         for p in L:
             cont[p["_c"]] += 1
         chegadas = sorted(p["_ch"] for p in L if p.get("_ch"))
         prazos = sorted(p["customerAgingEndTime"] for p in L if p.get("customerAgingEndTime"))
-        resumo.append([hub, base, base[:2] if base != "SEM BASE" else hub[:2], len(L), cont["vencido"], cont["hoje"],
+        return [hub, base, base[:2] if base != "SEM BASE" else hub[:2], len(L), cont["vencido"], cont["hoje"],
                        cont["amanha"], cont["semana"], cont["depois"], cont["sem_prazo"],
                        chegadas[0] if chegadas else None, max(hs) if hs else None,
                        round(sum(hs) / len(hs), 1) if hs else None, prazos[0] if prazos else None,
                        sum(p["_ov"] == "chegou_vencido" for p in L), sum(p["_ov"] == "venceu_no_hub" for p in L),
                        sum(p["_ens"] for p in L), sum((p["_sb"] or 0) >= LIM_PARADO for p in L), sum(bool(p["_err"]) for p in L),
-                       sum(h > PRAZO_EXPED for h in hs), sum(h > 2 * PRAZO_EXPED for h in hs)])
+                       sum(h > PRAZO_EXPED for h in hs), sum(h > 2 * PRAZO_EXPED for h in hs)]
+
+    for (hub, base), L in grupos.items():
+        resumo.append(numeros(hub, base, L))
+        por_emb = {}
+        for p in L:
+            por_emb.setdefault(embarcador(p), []).append(p)
+        resumo_emb += [[emb] + numeros(hub, base, l) for emb, l in por_emb.items()]
         # a lista guarda os primeiros da fila nas DUAS ordens (botão FEFO / FIFO da dash): união dos 400 de cada
         fefo = sorted(L, key=lambda p: (p.get("customerAgingEndTime") or "9999", p["_ch"] or "9999"))[:LISTA_MAX]
         fifo = sorted(L, key=lambda p: (p["_ch"] or "9999", p.get("customerAgingEndTime") or "9999"))[:LISTA_MAX]
@@ -305,7 +318,7 @@ def montar(pacs, agora, vindo=(), cams=(), abertos=()):
                 uniao.append(p)
         listas[f"{hub}|{base}"] = [[p["waybillNumber"], (p.get("customerAgingEndTime") or "")[:10], p["_ch"],
                                     p["_h"], p["_c"], p.get("receiveCity"), p.get("merchantName"),
-                                    p.get("lastTrackTime"), p["_sb"], 1 if p["_ens"] else 0, p["_ov"]] for p in uniao]
+                                    p.get("lastTrackTime"), p["_sb"], 1 if p["_ens"] else 0, p["_ov"], embarcador(p)] for p in uniao]
     resumo.sort(key=lambda r: (-r[4], -r[5], -r[3]))
     por_hb = {(r[0], r[1]): r for r in resumo}
 
@@ -388,11 +401,15 @@ def montar(pacs, agora, vindo=(), cams=(), abertos=()):
             continue
         saiu = p.get("lastTrackTime")
         g = cheg.setdefault((orig, hub, placa(orig, hub, saiu), str(saiu)[:13] + ":00"),
-                            {"total": 0, "vencido": 0, "hoje": 0, "amanha": 0, "bases": {}})
+                            {"total": 0, "vencido": 0, "hoje": 0, "amanha": 0, "bases": {}, "embs": {}})
         c = classe(p.get("customerAgingEndTime"))
         g["total"] += 1
         if c in g:
             g[c] += 1
+        ge = g["embs"].setdefault(embarcador(p), [0, 0, 0, 0])   # total, vencido, hoje, amanhã
+        ge[0] += 1
+        if c in ("vencido", "hoje", "amanha"):
+            ge[1 + ("vencido", "hoje", "amanha").index(c)] += 1
         b = str(p.get("preDeliverStationName") or "SEM BASE").upper()
         g["bases"][b] = g["bases"].get(b, 0) + 1
     chegando, antigos = [], {}
@@ -404,7 +421,7 @@ def montar(pacs, agora, vindo=(), cams=(), abertos=()):
             continue
         prev = (x + dt.timedelta(hours=tm)).strftime("%Y-%m-%d %H:%M") if x and tm else None
         top = ", ".join(f"{b} ({n})" for b, n in sorted(g["bases"].items(), key=lambda z: -z[1])[:4])
-        chegando.append([orig, hub, placa, saiu, prev, round(tm, 1) if tm else None, g["total"], g["vencido"], g["hoje"], g["amanha"], top])
+        chegando.append([orig, hub, placa, saiu, prev, round(tm, 1) if tm else None, g["total"], g["vencido"], g["hoje"], g["amanha"], top, g["embs"]])
     chegando.sort(key=lambda x: x[3] or "")
 
     parados.sort(key=lambda x: -(x[4] or 0))
@@ -415,16 +432,16 @@ def montar(pacs, agora, vindo=(), cams=(), abertos=()):
     erros.sort(key=lambda x: (x[0], ordem_c.get(x[7], 9), x[6] or "9999"))
     semmov = sem_movimentacao(abertos, agora, classe) if abertos else None
     return {"gerado": agora.strftime("%d/%m/%Y %H:%M"), "hoje": hoje.isoformat(), "total": len(pacs), "semmov": semmov,
-            "resumo": {"c": COLS, "d": resumo},
+            "resumo": {"c": COLS, "d": resumo}, "resumo_emb": {"c": ["emb"] + COLS, "d": resumo_emb},
             "lista_c": ["waybill", "prazo", "chegada_hub", "horas_no_hub", "classe", "cidade", "loja",
-                        "ultimo_bipe", "horas_sem_bipe", "ensacado", "origem_venc"], "listas": listas,
+                        "ultimo_bipe", "horas_sem_bipe", "ensacado", "origem_venc", "embarcador"], "listas": listas,
             "ritmo": {"c": ["hub", "dia", "turno", "entrada", "saida", "cam_in", "cam_out"], "d": ritmo_d},
             "corte": {"c": ["hub", "base", "saidas_3d", "horarios", "proxima", "ultima_saida", "media_pacotes", "estoque", "urgentes", "ensacados", "rota"], "d": corte},
-            "parados": {"c": ["waybill", "hub", "base", "ultimo_bipe", "horas_sem_bipe", "situacao", "prazo", "classe", "cidade"],
+            "parados": {"c": ["waybill", "hub", "base", "ultimo_bipe", "horas_sem_bipe", "situacao", "prazo", "classe", "cidade", "embarcador"],
                         "total": len(parados), "d": parados[:3000]},
-            "erros": {"c": ["tipo", "waybill", "hub", "base", "uf_endereco", "cidade", "prazo", "classe", "chegada_hub"],
+            "erros": {"c": ["tipo", "waybill", "hub", "base", "uf_endereco", "cidade", "prazo", "classe", "chegada_hub", "embarcador"],
                       "total": len(erros), "cont": [[t, h, n] for (t, h), n in sorted(erros_cont.items())], "d": erros[:3000]},
-            "chegando": {"c": ["origem", "hub", "placa", "saiu", "previsao", "horas_viagem", "total", "vencido", "hoje", "amanha", "bases"],
+            "chegando": {"c": ["origem", "hub", "placa", "saiu", "previsao", "horas_viagem", "total", "vencido", "hoje", "amanha", "bases", "embs"],
                          "d": chegando, "antigos": [[o, h, n, c] for (o, h), (n, c) in sorted(antigos.items(), key=lambda z: -z[1][0])]}}
 
 
