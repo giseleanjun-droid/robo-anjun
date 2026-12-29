@@ -444,20 +444,37 @@ def _quase_perda(B, de=10, ate=19):
         return pd.DataFrame(columns=["uf", "base", "qtd", "valor"])
 
 
-def enviar_extra(svc, pasta, extra, log=print):
+def montar_emb(S):
+    """SLA e causas por embarcador, com dicionário (arquivo leve) - filtro Embarcador da Dash Master."""
+    import datetime as _dt
+    dic, pos = {"b": [], "e": []}, {"b": {}, "e": {}}
+
+    def cod(k, v):
+        v = str(v)
+        if v not in pos[k]:
+            pos[k][v] = len(dic[k])
+            dic[k].append(v)
+        return pos[k][v]
+    d, c = S.get("emb_dia", pd.DataFrame()), S.get("emb_causa", pd.DataFrame())
+    return {"gerado": _dt.datetime.now(motor.FUSO).strftime("%d/%m/%Y %H:%M"), "mes": f"{S['hoje']:%Y-%m}", "dic": dic,
+            "dia": [[cod("b", x[0]), cod("e", x[1])] + [int(v) for v in x[2:]] for x in d.itertuples(index=False)],
+            "cau": [[cod("b", x[0]), cod("e", x[1]), int(x[2]), int(x[3])] for x in c.itertuples(index=False)]}
+
+
+def enviar_extra(svc, pasta, extra, log=print, nome=None):
     import json as _json
     from googleapiclient.http import MediaIoBaseUpload
     fid = None
-    q = f"'{pasta}' in parents and name = '{NOME_EXTRA}' and trashed = false"
+    q = f"'{pasta}' in parents and name = '{nome or NOME_EXTRA}' and trashed = false"
     r = svc.files().list(q=q, fields="files(id)", supportsAllDrives=True, includeItemsFromAllDrives=True).execute().get("files", [])
     if not r:
-        log(f"   [MATRIZ] {NOME_EXTRA} não existe na pasta do SLA (rode dashCriarArquivoExtra no Apps Script) - abas novas da dash sem dados")
+        log(f"   [MATRIZ] {nome or NOME_EXTRA} não existe na pasta do SLA (rode dashCriarArquivoExtra no Apps Script) - abas novas da dash sem dados")
         return
     fid = r[0]["id"]
     corpo = _json.dumps(extra, ensure_ascii=False, separators=(",", ":"), default=str).encode("utf-8")
     svc.files().update(fileId=fid, media_body=MediaIoBaseUpload(io.BytesIO(corpo), mimetype="application/json", resumable=True),
                        supportsAllDrives=True).execute()
-    log(f"   [MATRIZ] dados extras da dashboard enviados ({len(corpo) // 1024} KB)")
+    log(f"   [MATRIZ] {nome or 'dados extras da dashboard'} enviados ({len(corpo) // 1024} KB)")
 
 
 def atualizar_grupos(svc, pasta, enviar, grupos, bases, conhecidas=(), log=print):
@@ -558,6 +575,12 @@ def publicar(svc, sessao, pasta, enviar, completo, log=print, srm=None, express=
         enviar_extra(svc, pasta, montar_extra(S, B, hist_novo), log)
     except Exception as e:
         log(f"   [MATRIZ] dados extras da dashboard não enviados ({e})")
+    try:   # a Dash Master cria o arquivo (masterPesado); aqui só atualiza. Sem dado, mantém o que já está lá
+        E = montar_emb(S)
+        if E["dia"]:
+            enviar_extra(svc, pasta, E, log, "_DASH_EMB.json")
+    except Exception as e:
+        log(f"   [MATRIZ] SLA por embarcador não enviado ({e})")
 
     if id_dados:   # SLA + Backlog de todas as bases, compactado, para o robô público gravar as 95 planilhas
         try:
