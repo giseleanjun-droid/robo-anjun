@@ -12,6 +12,8 @@ Só guarda na memória os campos da cobrança; nome, telefone e endereço do cli
 import collections
 import datetime as dt
 import os
+import io
+import json
 import re
 import sys
 import time
@@ -23,6 +25,8 @@ TZ = ZoneInfo("America/Sao_Paulo")
 UFS = ["GO", "DF"]
 EM_ROTA = 3
 PAGINA, LOTE, PRIMEIRO, LIMITE, PAUSA = 1000, 500, 50, 25000, 3
+PASTA_SLA = os.environ.get("PASTA_SLA", "1TbyGzripz0UWUOeLjuy0qbyVToOt3uyi")
+ARQ = "_COBRANCA_DIA.json"     # o que foi cobrado hoje: {dia, turnos, aj: {AJ: [base, motorista, vezes]}} (o Despertador cria o arquivo)
 CAMPOS = ("waybillNumber", "scanOrderNumber", "packageStatus", "delivererId", "siteId")
 
 
@@ -44,7 +48,7 @@ def ler(srm, hoje):
                 continue
             atraso = (hoje - dt.date.fromisoformat(venc)).days
             if atraso >= 0:
-                out[x["waybillNumber"]] = ({c: x[c] for c in CAMPOS}, base, x["delivererId"], atraso)
+                out[x["waybillNumber"]] = ({c: x[c] for c in CAMPOS}, base, x["delivererId"], atraso, str(x.get("delivererName") or "").strip())
 
     def buscar(uf, a, b, sites=()):
         """Lê o período se couber numa página; devolve quantos pacotes ele tem (negativo = grande demais, não leu)."""
@@ -93,7 +97,8 @@ def lotes(itens):
     return [fila[:PRIMEIRO]] + [fila[i:i + LOTE] for i in range(PRIMEIRO, len(fila), LOTE)]
 
 
-def cobrar(srm, itens, pausa=PAUSA):
+def cobrar(srm, itens, pausa=PAUSA, feitos=None):
+    """feitos (lista) recebe as AJ de cada lote aceito, para o registro valer mesmo se parar no meio."""
     ok = falha = 0
     L = lotes(itens)
     for i, lote in enumerate(L, 1):
@@ -103,8 +108,43 @@ def cobrar(srm, itens, pausa=PAUSA):
         log(f"lote {i}/{len(L)}: {len(lote)} pacotes, cobrados {o}, recusados {f}")
         if o + f == 0 or f > 0.5 * len(lote):
             raise ErroSRM(f"lote {i}: resposta fora do normal; parei. Cobrados até aqui: {ok}")
+        if feitos is not None:
+            feitos += [x["waybillNumber"] for x in lote]
         time.sleep(pausa)
     return ok, falha
+
+
+def drive():
+    from google.oauth2 import service_account
+    from googleapiclient.discovery import build
+    cred = service_account.Credentials.from_service_account_file(os.environ["DRIVE_TOKEN"], scopes=["https://www.googleapis.com/auth/drive"])
+    svc = build("drive", "v3", credentials=cred, cache_discovery=False)
+    f = svc.files().list(q=f"'{PASTA_SLA}' in parents and name = '{ARQ}' and trashed = false", fields="files(id)", supportsAllDrives=True,
+                         includeItemsFromAllDrives=True).execute()["files"]
+    return svc, f[0]["id"] if f else None
+
+
+def somar(reg, dia, turno, feitos, itens):
+    """Junta este turno ao registro do dia (registro de outro dia recomeça)."""
+    if reg.get("dia") != dia:
+        reg = {"dia": dia, "turnos": {}, "aj": {}}
+    for w in feitos:
+        vezes = (reg["aj"].get(w) or [0, 0, 0])[2]
+        reg["aj"][w] = [itens[w][1], itens[w][4], vezes + 1]
+    reg["turnos"][turno] = len(feitos)
+    return reg
+
+
+def registrar(dia, turno, feitos, itens):
+    from googleapiclient.http import MediaIoBaseUpload
+    svc, fid = drive()
+    if not fid:
+        log(f"AVISO: {ARQ} não existe na pasta; o resultado das 18h18 sai sem os motoristas cobrados")
+        return
+    reg = json.loads(svc.files().get_media(fileId=fid, supportsAllDrives=True).execute().decode("utf-8") or "{}")
+    corpo = json.dumps(somar(reg, dia, turno, feitos, itens), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    svc.files().update(fileId=fid, media_body=MediaIoBaseUpload(io.BytesIO(corpo), mimetype="application/json"), supportsAllDrives=True).execute()
+    log(f"registro do dia gravado ({len(feitos)} pacotes neste turno)")
 
 
 def main():
@@ -122,9 +162,19 @@ def main():
     if len(itens) > LIMITE:
         sys.exit(f"{len(itens)} pacotes passa do limite de {LIMITE}: nada foi cobrado, confira antes")
     if not enviar:
+        if os.environ.get("DRIVE_TOKEN"):
+            log(f"arquivo do registro no Drive: {'ok' if drive()[1] else 'AINDA NÃO EXISTE'}")
         log(f"SÓ CONTAGEM: seriam {len(lotes(itens))} lotes. Nada foi cobrado")
         return
-    ok, falha = cobrar(srm, itens)
+    feitos = []
+    try:
+        ok, falha = cobrar(srm, itens, feitos=feitos)
+    finally:
+        if feitos:
+            try:
+                registrar(agora.strftime("%Y-%m-%d"), os.environ.get("TURNO") or agora.strftime("%Hh%M"), feitos, itens)
+            except Exception as ex:      # o registro não pode derrubar a cobrança
+                log(f"AVISO: registro do dia não gravado ({str(ex)[:120]})")
     log(f"COBRANÇA FEITA: {ok} pacotes, recusados {falha}")
 
 
