@@ -238,11 +238,17 @@ def sem_bipe_colunas(lista, agora):
 NA_BASE = (8, 9, 11, 29)     # recebido na base, em rota, com problema, armazenado
 
 
+def ultimo_local(p):
+    """29/12 (Gisele): onde foi o último bipe. A interceptação é marcada num ponto de teste com nome em chinês: aí o local físico não aparece."""
+    s = str(p.get("lastTrackSiteName") or "").strip().upper()
+    return s if s.isascii() else "INTERCEPTADO"
+
+
 def bases_colunas(abertos, agora):
     """28/12 (Gisele: "foca no Express"): tudo o que está na mão das bases agora. Em colunas e com dicionário; datas em dias até hoje."""
     hoje = agora.date()
-    dic, pos = {k: [] for k in "bucmtfn"}, {k: {} for k in "bucmtfn"}
-    col = {k: [] for k in ("w", "b", "u", "c", "m", "s", "a", "p", "l", "t", "f", "g", "n")}
+    dic, pos = {k: [] for k in "bucmtfnr"}, {k: {} for k in "bucmtfnr"}
+    col = {k: [] for k in ("w", "b", "u", "c", "m", "s", "a", "p", "l", "t", "f", "g", "n", "r")}
 
     def cod(k, v):
         v = str(v or "").strip()
@@ -268,7 +274,7 @@ def bases_colunas(abertos, agora):
         for k, v in (("w", p["waybillNumber"]), ("b", cod("b", base)), ("u", cod("u", p.get("receiveState"))), ("c", cod("c", embarcador(p))),
                      ("m", cod("m", p.get("receiveCity"))), ("s", st), ("a", chegou), ("p", dias(p.get("customerAgingEndTime"))), ("l", dias(p.get("lastTrackTime"))),
                      ("t", cod("t", p.get("delivererName"))), ("f", cod("f", (p.get("deliveryFailedReason") or "")[:60])), ("g", 1 if p.get("startDeliveryTime") else 0),
-                     ("n", cod("n", bairro(p)))):
+                     ("n", cod("n", bairro(p))), ("r", cod("r", ultimo_local(p)))):
             col[k].append(v)
     return {"gerado": agora.strftime("%d/%m/%Y %H:%M"), "hoje": hoje.isoformat(), "n": len(col["w"]), "dic": dic, "col": col, "vindo": [[k] + v for k, v in vindo.items()]}
 
