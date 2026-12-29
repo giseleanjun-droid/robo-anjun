@@ -204,6 +204,32 @@ def separar_por_uf(df, ufs):
     return partes
 
 
+DIA_MES_SEGUINTE = 10   # do dia 10 em diante já há pacote na base com prazo Anjun no mês que vem
+
+
+def prazo_mes_seguinte(srm, grupo):
+    """29/12 (Gisele): pacote que JÁ ENTROU na base com prazo Anjun no mês seguinte também tem que aparecer (a vencer, SLA Base
+    e saída no dia seguinte). Só os que têm entrada na base. Se o SRM falhar aqui, a rodada segue sem eles."""
+    hoje = hoje_rodada()
+    if hoje.day < DIA_MES_SEGUINTE:
+        return pd.DataFrame()
+    ini = (hoje.replace(day=1) + dt.timedelta(days=32)).replace(day=1)
+    fim = (ini + dt.timedelta(days=32)).replace(day=1) - dt.timedelta(days=1)
+    try:
+        arq = exportar_periodo(srm, grupo, ini.isoformat(), fim.isoformat(), TEMPO_ESTIMADO_ENTREGA, TEMP, "SLA_SEG")
+        if not arq:
+            return pd.DataFrame()
+        d = ler(arq)
+        d = d[evolucao_mensal._data(evolucao_mensal._col(d, "tempodeentradanoponto", "tempodeentrada")).notna()]
+        log(f"SLA {'+'.join(grupo)}: {fmt(len(d))} pacotes já na base com prazo em {ini:%m/%Y}")
+        return d
+    except SessaoExpirada:
+        raise
+    except Exception as e:
+        log(f"   [AVISO] SLA {'+'.join(grupo)}: prazos do mês seguinte não baixados ({e}); a rodada segue sem eles")
+        return pd.DataFrame()
+
+
 def sla(srm, grupo):
     """Uma exportacao para o grupo de estados -> uma planilha BD_<UF> por estado."""
     t0 = time.time()
@@ -220,7 +246,7 @@ def sla(srm, grupo):
     if not arquivos:
         log(f"SLA {rotulo}: sem dados no periodo - planilhas mantidas como estavam")
         return
-    partes = separar_por_uf(ler(arquivos), grupo)
+    partes = separar_por_uf(pd.concat([ler(arquivos), prazo_mes_seguinte(srm, grupo)], ignore_index=True), grupo)
     limpar_temp("SLA")
     hoje = hoje_rodada()
     for uf, bruto in partes.items():

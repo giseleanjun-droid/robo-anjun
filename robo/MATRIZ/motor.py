@@ -28,6 +28,9 @@ DIAS_VENCIDO_VIRA_PERDA = 20
 PRAZO_BASE_PADRAO_DIAS = 2
 MIN_ROTA = 30               # rota só "fecha" com 30 pacotes da cidade: abaixo disso o atraso é justificado (regra Gisele)
 HORA_CORTE = 9               # entrou às 09:00 ou depois -> SLA Base +1 dia (e conta como "recebido após o horário")
+HORA_SAIDA = 10              # entrou a partir das 09h -> tem que sair para rota até as 10h do dia útil seguinte
+# feriados nacionais fixos (mês, dia): não contam como dia útil seguinte
+FERIADOS = {(1, 1), (4, 21), (5, 1), (9, 7), (10, 12), (11, 2), (11, 15), (11, 20), (12, 25)}
 DESTAQUES = ["SHEIN", "TIKTOK"]
 PRIORIDADE = "TIKTOK"
 PADRAO_BASE = re.compile(r"^[A-Z]{2}-W-[A-Z]{1,2}\d+$")
@@ -222,6 +225,18 @@ def entrou_apos_corte(entrada):
     return (h >= HORA_CORTE * 60).fillna(False)
 
 
+def limite_saida(entrada):
+    """Até quando o pacote tem que sair para rota: 10h do dia útil seguinte ao da entrada (domingo e feriado não contam)."""
+    dia = entrada.dt.normalize()
+    prox = {}
+    for d0 in dia.dropna().unique():
+        d = pd.Timestamp(d0) + pd.Timedelta(days=1)
+        while d.dayofweek == 6 or (d.month, d.day) in FERIADOS:
+            d += pd.Timedelta(days=1)
+        prox[pd.Timestamp(d0)] = d + pd.Timedelta(hours=HORA_SAIDA)
+    return pd.to_datetime(dia.map(prox))
+
+
 def _dia_da_rota(base, cidade, entrada, hoje):
     """
     Regra dos 30 pacotes (por base + cidade, por dia de entrada): a base pode juntar os pacotes de uma
@@ -360,8 +375,8 @@ def _por_embarcador(t, entregue, entrega, a, b, ok_a, ok_b, no_mes, dia_hoje, ho
     d = pd.concat(partes).groupby(chave + ["dia", "k"], observed=True).size().unstack("k", fill_value=0).reset_index()
     d = d[d["dia"] <= dia_hoje].reindex(columns=COLS_CUBO, fill_value=0).reset_index(drop=True)
     # mesma regra (e mesma ordem) das CAUSAS de evolucao_mensal.py: se mudar lá, mudar aqui
-    fora = t["status_n"].str.contains("DEVOLVIDO|CANCELADO|RETORNA|INSUCESSO", regex=True)
-    x = t[t["prazo"].notna() & no_mes(t["prazo"]) & ~fora & ~(entregue & (entrega <= t["prazo"])) & (t["prazo"] < hoje)]
+    fora = t["status_n"].str.contains("DEVOLVIDO|CANCELADO|RETORNA", regex=True)
+    x = t[a & no_mes(t["prazo"]) & ~fora & ~ok_a & (t["prazo"] < pd.Timestamp(hoje.date()))]
     pz, en, sai, um = x["prazo"], x["entrada"], x["custodia"], pd.Timedelta(hours=24)
     rota = x["rota_txt"].fillna("")
     causa = np.select([
@@ -400,10 +415,13 @@ def calcular_sla(df, hoje=None):
     entrega = t["assinatura"].where(t["assinatura"].notna() | ~entregue, t["ult_rastreio"])
 
     no_mes = lambda d: (d.dt.year == ano) & (d.dt.month == mes)
-    ate_hoje = lambda d: no_mes(d) & (d.dt.day <= dia_hoje)
+    ate_hoje = lambda d: no_mes(d) & (d < pd.Timestamp(hoje.date()))   # só dias fechados (o nome ficou o antigo)
     eh_ontem = lambda d: d.dt.date == ontem
 
-    a = t["prazo"].notna() & ~devolvido
+    # 29/12 (Gisele): regra única em planilhas, boletim e dashes. Mês = só dias FECHADOS (até ontem); pedido criado (ainda com o
+    # embarcador, sem entrada na base) fica fora do SLA e aparece à parte; prazo futuro é "a vencer".
+    criado = t["status_n"].str.contains("PEDIDO CRIADO", regex=False) & t["entrada"].isna()
+    a = t["prazo"].notna() & ~devolvido & ~criado
     b = t["prazo_b"].notna() & ~devolvido
     mm = t["prazo_m"].notna() & ~devolvido
     ok_a = a & entregue & (entrega <= t["prazo"])
@@ -420,6 +438,18 @@ def calcular_sla(df, hoje=None):
     aberto_ok = aberto & ~t["perda"]          # perda sai do backlog do SLA (igual antes)
     t["validacao"] = _validacao(t)
 
+    # saída = passado ao motorista; se depois houve nova tentativa, vale a primeira ocorrência de entrega
+    oc = t["ocorrencia"].where((t["ocorrencia"] > t["entrada"]) & ~t["motivo_n"].str.contains("PERTENCE", regex=False) & t["custodia"].notna())
+    saida = pd.concat([t["custodia"], oc, t["assinatura"].where(entregue)], axis=1).min(axis=1)
+    lim = limite_saida(t["entrada"])
+    ds = t["apos_corte"] & no_mes(t["entrada"]) & (lim <= hoje) & ~devolvido
+    ds_ok = saida <= lim
+    ds_ult = lim == lim.where(lim <= hoje).max()          # a última cobrança já encerrada (quem tinha até as 10h de hoje ou de ontem)
+    na_mao = aberto_ok & t["apos_corte"] & saida.isna()
+    piso = na_mao & (lim <= hoje)                          # passou das 10h do dia seguinte e ainda não saiu
+    sair = na_mao & (lim > hoje)                           # ainda dá tempo: tem que sair até as 10h
+    t["lim_saida"] = lim
+
     f = pd.DataFrame({
         "base": t["base"], "uf": t["uf"], "emb": t["emb"],
         "dem_mes": a & ate_hoje(t["prazo"]), "suc_mes": ok_a & ate_hoje(t["prazo"]),
@@ -432,6 +462,12 @@ def calcular_sla(df, hoje=None):
         "dem_hoje": a & (t["prazo"].dt.date == hoje.date()), "suc_hoje": ok_a & (t["prazo"].dt.date == hoje.date()),
         "demb_hoje": b & (t["prazo_b"].dt.date == hoje.date()), "sucb_hoje": ok_b & (t["prazo_b"].dt.date == hoje.date()),
         "cv_mes": chegou_venc & ate_hoje(t["prazo"]), "cv_falha": chegou_venc & ate_hoje(t["prazo"]) & ~ok_a,
+        # pedidos criados com prazo já vencido no mês (fora do SLA) e tudo o que ainda está com o embarcador
+        "cri_mes": criado & ate_hoje(t["prazo"]), "criados": criado,
+        # SAÍDA NO DIA SEGUINTE: entrou a partir das 09h -> saiu para rota até as 10h do dia útil seguinte?
+        "ds_mes": ds, "ds_ok": ds & ds_ok, "ds_mesmo": ds & (saida.dt.normalize() == t["entrada"].dt.normalize()),
+        "ds_ontem": ds & ds_ult, "ds_ok_ontem": ds & ds_ult & ds_ok,
+        "ds_piso": piso, "ds_sair": sair,
         "recebidos_mes": no_mes(t["entrada"]), "entregues_mes": entregue & no_mes(entrega),
         "backlog": aberto_ok, "valor_aberto": t["valor"].where(aberto_ok, 0.0),
         "atrasado": aberto_ok & (t["pz_classe"] == PZ_ATRASADO),
@@ -464,6 +500,7 @@ def calcular_sla(df, hoje=None):
     por_dia("entregue", entregue, entrega); por_dia("recebido", pd.Series(True, index=t.index), t["entrada"])
     por_dia("chegou_atrasado", t["entrada"] > t["prazo"], t["entrada"])
     por_dia("recebido_apos9", t["apos_corte"], t["entrada"])
+    por_dia("ds", ds, t["entrada"]); por_dia("ds_ok", ds & ds_ok, t["entrada"])
     # GEROT: pacotes com prazo Anjun no dia que entraram na base a partir das 09h (e quantos deles saíram no prazo)
     por_dia("dem_ap9", a & t["apos_corte"], t["prazo"]); por_dia("suc_ap9", ok_a & t["apos_corte"], t["prazo"])
     # ... e os que nem deram entrada na base (senão eles caem no grupo "antes das 09h")
@@ -477,7 +514,7 @@ def calcular_sla(df, hoje=None):
               if reg else pd.DataFrame(columns=["base", "dia"]))
     diario = diario[diario["dia"] <= dia_hoje]
     try:      # filtro Embarcador da Dash Master (28/12); erro aqui nunca derruba o SLA
-        emb_dia, emb_causa, cubo, cubo_causa = _por_embarcador(t, entregue, entrega, a, b, ok_a, ok_b, no_mes, dia_hoje, hoje)
+        emb_dia, emb_causa, cubo, cubo_causa = _por_embarcador(t, entregue, entrega, a, b, ok_a, ok_b, ate_hoje, dia_hoje, hoje)
     except Exception as e:
         print(f"   [MATRIZ] SLA por embarcador não calculado ({type(e).__name__})")
         emb_dia, emb_causa = pd.DataFrame(columns=COLS_EMB_DIA), pd.DataFrame(columns=COLS_EMB_CAUSA)
@@ -521,6 +558,11 @@ def calcular_sla(df, hoje=None):
                            "diff": tk["pz_diff"], "prazo": tk["prazo"], "prazo_b": tk["prazo_b"],
                            "classe": tk["pz_classe"].fillna("⚪ +7 DIAS"), "classe_b": tk["pzb_classe"].fillna("⚪ +7 DIAS"),
                            "status": tk["status"], "valor": tk["valor"]}).reset_index(drop=True)
+    pz = t[piso | sair]
+    piso_l = pd.DataFrame({"uf": pz["uf"], "base": pz["base"], "waybill": pz["waybill"], "cidade": pz["cidade"], "emb": pz["emb"],
+                           "entrada": pz["entrada"], "limite": pz["lim_saida"], "prazo": pz["prazo"], "prazo_b": pz["prazo_b"], "dias": pz["dias"],
+                           "status": pz["status"], "motivo": pz["motivo"], "piso": piso[pz.index].astype(int)}
+                          ).sort_values(["base", "piso", "entrada"], ascending=[True, False, True]).reset_index(drop=True)
     # ---- entrada na base: quanto chega DEPOIS das 09h (por dia, base e HUB) -> conversa com transporte/HUB
     e = t[no_mes(t["entrada"]) & (t["entrada"].dt.date < hoje.date())]
     # produtividade dos últimos 7 dias (sem hoje): entregas/dia, motoristas/dia, entregas por motorista
@@ -568,13 +610,15 @@ def calcular_sla(df, hoje=None):
         partes_r.append(g)
     reinc = pd.concat(partes_r, ignore_index=True) if partes_r else pd.DataFrame(columns=["uf", "base", "tipo", "nome", "dias", "pacotes"])
     return {"bases": bases, "emb_base": emb_base, "emb_uf": emb_uf, "diario": diario, "emb_dia": emb_dia, "emb_causa": emb_causa, "cubo": cubo, "cubo_causa": cubo_causa, "entradas": entradas,
-            "dist_vol": dist_vol, "prod": prod, "reinc": reinc,
+            "dist_vol": dist_vol, "prod": prod, "reinc": reinc, "piso": piso_l,
             "motoristas": motoristas, "cidades": cidades, "lista": lista, "tiktok": tiktok, "hoje": hoje, "ref": ref,
             "linhas_bd": len(df)}
 
 
 def _pcts(d):
     div = lambda a, b: np.where(d[b] > 0, d[a] / d[b].replace(0, 1), np.nan)
+    if "ds_mes" in d.columns:
+        d["pct_ds"], d["pct_ds_ontem"] = div("ds_ok", "ds_mes"), div("ds_ok_ontem", "ds_ontem")
     d["sla_a_mes"] = div("suc_mes", "dem_mes")
     d["sla_b_mes"] = div("sucb_mes", "demb_mes")
     d["sla_a_ontem"] = div("suc_ontem", "dem_ontem")

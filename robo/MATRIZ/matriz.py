@@ -162,7 +162,7 @@ def aba_resumo_estados(wb, S, B, carimbo):
 
 def aba_sla_bases(wb, S, carimbo):
     ws = wb.create_sheet("📈 SLA POR BASE")
-    _titulo(ws, "📈 SLA POR BASE — Gestão do dia e acumulado do mês (Meta 98%)", carimbo)
+    _titulo(ws, "📈 SLA POR BASE — mês até ontem, sem pedidos criados · SLA Base com +1 dia para quem entrou após 09h (Meta 98%)", carimbo)
     b = S["bases"].copy()
     eb = S["emb_base"].set_index(["base", "emb"])
     def e(base, emb, k):
@@ -186,8 +186,10 @@ def aba_sla_bases(wb, S, carimbo):
         "🎵 TIKTOK ATRASADOS": [e(x, "TIKTOK", "atrasado") for x in b["base"]],
         "🛍️ SHEIN SLA ANJUN MÊS": [e(x, "SHEIN", "sla_a_mes") for x in b["base"]],
         "🛍️ SHEIN SLA BASE MÊS": [e(x, "SHEIN", "sla_b_mes") for x in b["base"]],
+        "🌅 SAIU ATÉ 10H DO DIA SEGUINTE": b.get("pct_ds"), "🧱 FICOU NO PISO": b.get("ds_piso"),
+        "🏷️ COM O EMBARCADOR (FORA DO SLA)": b.get("criados"),
     }).sort_values(["UF", "SLA ANJUN MÊS"], ascending=[True, True])
-    pcts = [c for c in out.columns if "SLA" in c]
+    pcts = [c for c in out.columns if ("SLA" in c and "FORA DO SLA" not in c) or "DIA SEGUINTE" in c]
     _escrever(ws, out, formatos={c: F_PCT for c in pcts}, larguras={"BASE": 14})
     _semaforo_cols(ws, out, pcts)
 
@@ -201,7 +203,9 @@ def aba_sla_diario(wb, S, carimbo):
         return
     dias = list(range(1, hoje.day + 1))
     linhas = []
+    fech = S["hoje"].day if S["hoje"].day > 1 else 99   # acumulado = só dias fechados (igual ao SLA do mês)
     nomes = [("SLA Anjun %", "suc", "dem"), ("SLA Base %", "sucb", "demb"), ("📏 SLA Malha (km) %", "sucm", "demm"),
+             ("🌅 Entrou após 09h: saiu até 10h do dia seguinte %", "ds_ok", "ds"),
              ("🎵 TikTok SLA Anjun %", "suc_TIKTOK", "dem_TIKTOK"), ("🎵 TikTok SLA Base %", "sucb_TIKTOK", "demb_TIKTOK")]
     cont = [("Pacotes do dia SLA Anjun", "dem"), ("Entregue (Baixas)", "entregue"), ("Recebido", "recebido"),
             ("Recebido após 09h (+1 dia SLA Base)", "recebido_apos9"),
@@ -216,7 +220,8 @@ def aba_sla_diario(wb, S, carimbo):
         g = g.set_index("dia")
         for rot, a, b in nomes:
             vals = [(g.at[x, a] / g.at[x, b]) if (x in g.index and g.at[x, b] > 0) else None for x in dias]
-            tot = g[a].sum() / g[b].sum() if g[b].sum() else None
+            f = g[g.index < fech]
+            tot = f[a].sum() / f[b].sum() if f[b].sum() else None
             linhas.append([uf.get(base, base[:2]), base, rot, tot] + vals)
         for rot, c in cont:
             vals = [int(g.at[x, c]) if x in g.index and g.at[x, c] else None for x in dias]
@@ -239,6 +244,28 @@ def aba_sla_diario(wb, S, carimbo):
         if r[2] == "SLA Anjun %":
             for j in range(1, 4):
                 ws.cell(i, j).font = Font(bold=True)
+
+
+def aba_dia_seguinte(wb, S, carimbo):
+    """🌅 Entrou na base a partir das 09h -> tem que sair para rota até as 10h do dia útil seguinte. Por base + AJ paradas."""
+    b, l = S["bases"], S.get("piso")
+    if l is None or "ds_mes" not in b.columns:
+        return
+    ws = wb.create_sheet("🌅 SAÍDA DIA SEGUINTE")
+    _titulo(ws, "🌅 ENTROU NA BASE A PARTIR DAS 09H: saiu para rota até as 10h do dia útil seguinte? (domingo e feriado nacional não contam)", carimbo)
+    out = pd.DataFrame({"UF": b["uf"], "BASE": b["base"], "ENTRARAM APÓS 09H (MÊS)": b["ds_mes"], "✅ SAÍRAM ATÉ 10H DO DIA SEGUINTE": b["ds_ok"],
+                        "❌ SAÍRAM DEPOIS OU NÃO SAÍRAM": b["ds_mes"] - b["ds_ok"], "% MÊS": b["pct_ds"], "% ÚLTIMO DIA": b["pct_ds_ontem"],
+                        "🧱 NO PISO AGORA (PASSOU DAS 10H)": b["ds_piso"], "⏰ AINDA PODE SAIR A TEMPO": b["ds_sair"]})
+    out = out[out["ENTRARAM APÓS 09H (MÊS)"] > 0].sort_values(["UF", "% MÊS"])
+    _escrever(ws, out, cor="B45F06", larguras={"BASE": 14}, formatos={"% MÊS": F_PCT, "% ÚLTIMO DIA": F_PCT})
+    _semaforo_cols(ws, out, ["% MÊS", "% ÚLTIMO DIA"])
+    ws2 = wb.create_sheet("🧱 AJ NO PISO")
+    _titulo(ws2, "🧱 AJ QUE ENTRARAM APÓS 09H E NÃO SAÍRAM ATÉ AS 10H DO DIA SEGUINTE (as mais antigas primeiro)", carimbo)
+    x = l[l["piso"] == 1].sort_values(["uf", "base", "entrada"])
+    _escrever(ws2, pd.DataFrame({"UF": x["uf"], "BASE": x["base"], "AJ": x["waybill"], "CIDADE": x["cidade"], "EMBARCADOR": x["emb"],
+                                 "ENTROU NA BASE": x["entrada"], "TINHA QUE SAIR ATÉ": x["limite"], "DIAS NA BASE": x["dias"], "STATUS": x["status"],
+                                 "MOTIVO": x["motivo"]}), cor="B45F06", larguras={"AJ": 20, "CIDADE": 24, "BASE": 14, "MOTIVO": 30},
+              formatos={"ENTROU NA BASE": "dd/mm hh:mm", "TINHA QUE SAIR ATÉ": "dd/mm hh:mm"})
 
 
 def aba_entradas(wb, S, carimbo):
@@ -652,6 +679,7 @@ def gerar(S, B, destino, hist_antigo=None, grupos=None, links=None, tirar_foto=T
     aba_evolucao(wb, evol, carimbo_evol)
     aba_sla_bases(wb, S, carimbo)
     aba_sla_diario(wb, S, carimbo)
+    aba_dia_seguinte(wb, S, carimbo)
     aba_entradas(wb, S, carimbo)
     aba_distancia_volume(wb, S, carimbo)
     aba_embarcadores(wb, S, carimbo)

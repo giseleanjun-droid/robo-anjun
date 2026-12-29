@@ -340,13 +340,22 @@ def montar_extra(S, B, hist):
     di = S.get("diario", pd.DataFrame()).copy()      # GEROT: recebimento após 09h e impacto no SLA, dia a dia
     if len(di):
         di["uf"] = di["base"].str[:2]
+        if S["hoje"].day > 1:   # 29/12: as dashes somam só dias fechados (igual ao SLA do mês)
+            di = di[di["dia"] < S["hoje"].day]
+    ps = S.get("piso", pd.DataFrame()).copy()        # AJ que entraram após 09h e ainda não saíram (piso=1: passou das 10h do dia seguinte)
+    if len(ps):
+        for c in ("entrada", "limite", "prazo", "prazo_b"):
+            ps[c] = ps[c].dt.strftime("%Y-%m-%d %H:%M")
     return {
         "gerado": _dt.datetime.now(motor.FUSO).strftime("%d/%m/%Y %H:%M"),
         "sla_ref": f"{S['hoje']:%d/%m %H:%M}", "bl_ref": f"{B['hoje']:%d/%m %H:%M}",
         "mes": f"{S['hoje']:%Y-%m}", "min_rota": motor.MIN_ROTA, "hora_corte": motor.HORA_CORTE,
         "bases": _tab(S["bases"], ["uf", "base", "dem_mes", "suc_mes", "demb_mes", "sucb_mes", "demm_mes", "sucm_mes", "justm_mes",
                                    "dem_ontem", "suc_ontem", "demb_ontem", "sucb_ontem", "dem_apos9", "falha_apos9", "atrasado", "hoje", "amanha", "semana",
-                                   "backlog", "na_base", "em_rota", "extravio"]),
+                                   "backlog", "na_base", "em_rota", "extravio",
+                                   "cri_mes", "criados", "ds_mes", "ds_ok", "ds_ontem", "ds_ok_ontem", "ds_piso", "ds_sair"]),
+        "piso": _tab(ps, ["base", "waybill", "cidade", "emb", "entrada", "limite", "prazo_b", "dias", "status", "piso"]),
+        "regra_sla": 2,   # 2 = regra única de 29/12: mês até ontem, sem pedido criado, +1 dia no SLA Base para quem entrou após 09h
         "prod": _tab(S.get("prod"), ["uf", "base", "entregas_dia", "motoristas_dia", "por_motorista", "dias"], {"entregas_dia": 1, "motoristas_dia": 1, "por_motorista": 1}),
         "bl": _tab(B["bases"], ["uf", "base", "total", "valor", "vencidos", "vence_hoje", "extravio", "perdas", "valor_perdas",
                                 "rota", "estoque", "outra_regiao", "outros", "age_mais7", "age7", "age6", "age5", "age4", "age3", "age2", "age1"],
@@ -355,7 +364,7 @@ def montar_extra(S, B, hist):
                      {"km": 0, "media_dia": 1}),
         "entradas": _tab(e, ["uf", "hub", "base", "dia", "recebidos", "apos_corte", "primeira", "ultima"], {"primeira": 2, "ultima": 2}),
         "reinc": _tab(S.get("reinc"), ["uf", "base", "tipo", "nome", "dias", "pacotes"]),
-        "diario": _tab(di, ["uf", "base", "dia", "dem", "suc", "dem_ap9", "suc_ap9", "dem_ne", "suc_ne", "recebido", "recebido_apos9", "demb", "sucb"]),   # demb/sucb: SLA Base por dia (calendário da Dash Master)
+        "diario": _tab(di, ["uf", "base", "dia", "dem", "suc", "dem_ap9", "suc_ap9", "dem_ne", "suc_ne", "recebido", "recebido_apos9", "demb", "sucb", "ds", "ds_ok"]),   # demb/sucb: SLA Base por dia (calendário da Dash Master)
         "hist": _tab(hist, ["data", "uf", "base", "sla_a_ontem", "sla_b_ontem", "sla_a_mes", "sla_b_mes", "atrasado", "bl_total",
                             "bl_extravio", "bl_perdas", "bl_valor_perdas"]
                      + [c for c in ("bl_vencidos", "bl_valor", "tiktok_aberto") if hist is not None and c in hist.columns]),
