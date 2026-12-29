@@ -15,6 +15,7 @@ Regras (iguais ao Codigo.gs da Matriz):
   SLA Base  = "Horario de entrega solicitado" no mes (vazio: entrada + dias da cidade, padrao 2).
 """
 import io
+import os
 import re
 import datetime as dt
 
@@ -107,6 +108,12 @@ def _data(s):
     return iso
 
 
+def _agora():
+    """Hora de Brasília (AGORA_FIXO só nos testes)."""
+    fixo = os.environ.get("AGORA_FIXO")
+    return pd.Timestamp(fixo) if fixo else pd.Timestamp.now(tz="America/Sao_Paulo").tz_localize(None)
+
+
 def resumo(df, ano, mes, uf, fonte):
     """Uma linha por base: indicadores do mes 'mes/ano' a partir de um BD de SLA."""
     return resumos(df, ano, mes, uf, fonte)["MENSAL"]
@@ -164,7 +171,8 @@ def resumos(df, ano, mes, uf, fonte):
     })
     # falhas de verdade: prazo JÁ ENCERRADO (antes de hoje) e não entregue no prazo. "pacotes - no_prazo" contava
     # também pacote que ainda está dentro do prazo. falhas_base = as que chegaram na base a tempo (base/motorista).
-    fechado = a & (prazo < pd.Timestamp.now().normalize())
+    hoje0 = _agora().normalize()
+    fechado = a & (prazo < hoje0)
     t["falhas"] = fechado & ~t["no_prazo"]
     t["falhas_base"] = t["falhas"] & ~(entrada > prazo)
     motivo = _col(df, "motivodaocorrencia").astype("string").str.strip()
@@ -174,6 +182,12 @@ def resumos(df, ano, mes, uf, fonte):
     grandes = set(vol.index[:MAX_EMB]) | {"SHEIN", "TIKTOK"}
     t["embarcador"] = t["embarcador"].where(t["embarcador"].isin(grandes), "OUTROS")
     agora = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+    # 29/12 (Gisele): os totais do mês contam só dias FECHADOS (até ontem), como no boletim. O DIARIO guarda todos os dias. Mês passado não muda.
+    m = t.copy()
+    for col in ("pacotes", "no_prazo", "chegou_vencido", "nao_entregue", "ocorrencias"):
+        m[col] = m[col] & fechado
+    for col in ("pacotes_base", "no_prazo_base"):
+        m[col] = m[col] & (prazo_b < hoje0)
 
     def fechar(g, cols):
         g.insert(0, "uf", uf)
@@ -183,7 +197,7 @@ def resumos(df, ano, mes, uf, fonte):
         g["atualizado"] = agora
         return g[cols].reset_index(drop=True)
 
-    g = t.groupby(["base", "embarcador"]).sum(numeric_only=True).reset_index()
+    g = m.groupby(["base", "embarcador"]).sum(numeric_only=True).reset_index()
     g = g[(g["pacotes"] > 0) | (g["recebidos"] > 0) | (g["entregues"] > 0)]
 
     # por dia: cada indicador no dia da sua propria data
@@ -198,24 +212,24 @@ def resumos(df, ano, mes, uf, fonte):
     ], axis=1).fillna(0).astype(int).reset_index()
     d["dia"] = d["dia"].astype(int)
 
-    c = t.assign(cidade=cidade).groupby(["base", "cidade"])[COLS_CID[5:-2]].sum().reset_index()
+    c = m.assign(cidade=cidade).groupby(["base", "cidade"])[COLS_CID[5:-2]].sum().reset_index()
     c = c[(c["pacotes"] > 0) | (c["pacotes_base"] > 0) | (c["recebidos"] > 0)]
 
-    tem = t["ocorrencias"]
+    tem = m["ocorrencias"]
     o = pd.DataFrame({"base": base[tem], "motivo": motivo[tem].str[:60]}).value_counts().rename("pacotes").reset_index()
 
     x = t[a].assign(dia=prazo[a].dt.day.astype(int))
     de = x.groupby(["dia", "embarcador"])[["pacotes", "no_prazo", "chegou_vencido"]].sum().reset_index()
 
     ent = _col(df, "entregador").astype("string").str.strip().str.upper().fillna("N/D").replace("", "N/D")
-    mo = t.assign(entregador=ent).groupby(["base", "entregador"])[COLS_MOT[5:-2]].sum().reset_index()
+    mo = m.assign(entregador=ent).groupby(["base", "entregador"])[COLS_MOT[5:-2]].sum().reset_index()
     mo = mo[(mo["pacotes"] > 0) | (mo["entregues"] > 0)]
 
     hub = _col(df, "hubdetransito").astype("string").str.strip().str.upper().fillna("N/D").replace("", "N/D")
-    h = t[a].assign(hub=hub[a]).groupby("hub")[["pacotes", "no_prazo", "chegou_vencido"]].sum().reset_index()
+    h = m[fechado].assign(hub=hub[fechado]).groupby("hub")[["pacotes", "no_prazo", "chegou_vencido"]].sum().reset_index()
 
     # causa de cada falha, com a mesma regra da aba GEROT (dashCausa_ no Dashboard_Back.gs)
-    falhou = a & ~t["no_prazo"] & (prazo < pd.Timestamp.now())
+    falhou = fechado & ~t["no_prazo"]
     saida = _data(_col(df, "tempodeentreganoponto"))
     liberado = _data(_col(df, "tempodeliberacaodoveiculo"))
     rota = _col(df, "conteudodaultimarota").astype("string").fillna("").str.upper()
