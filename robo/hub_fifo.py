@@ -13,7 +13,9 @@ erros de destino e o que está chegando (status 7 lacrado com destino a um HUB d
 Grava _HUB_FIFO.json na pasta do SLA (o arquivo é criado pelo Painel HUB; a conta de serviço só atualiza).
 O Painel HUB (Apps Script) mostra a aba "📦 FIFO / FEFO".
 """
+import base64
 import datetime as dt
+import gzip
 import io
 import json
 import os
@@ -21,6 +23,7 @@ import re
 import sys
 import tempfile
 import time
+import unicodedata
 from zoneinfo import ZoneInfo
 
 import requests
@@ -31,6 +34,7 @@ UFS = ["AC", "MS", "MT", "TO", "RO", "GO", "DF"]
 PASTA_SLA = os.environ.get("PASTA_SLA", "1TbyGzripz0UWUOeLjuy0qbyVToOt3uyi")
 ARQ = "_HUB_FIFO.json"
 ARQ_SEMBIPE = "_DASH_SEMBIPE.json"
+ARQ_LOCAL = "_HUB_LOCAL.json"         # 28/12: estoque dos HUBs por embarcador, cidade e bairro (filtros da Dash Master)
 ARQ_BASES = "_EXPRESS_BASES.json"     # 28/12: backlog das BASES pelo Express, AJ por AJ (Dash Master)
 DIAS = 30            # a consulta aceita no máximo 31 dias (data de criação do pedido)
 LISTA_MAX = 400      # pacotes por base em cada ordem (FEFO e FIFO); o resto só entra nos totais
@@ -69,8 +73,9 @@ COLUNAS = {"Número do Waybill": "waybillNumber", "Status do Pacote": "status", 
 COL_EXTRA = {"dispatchReceiptTime": ("网点入库时间", "Tempo de inbound no ponto"), "startDeliveryTime": ("首派时间", "Tempo de entrega primeira"),
              "lastDeliveryTime": ("网点派件时间", "Horário de Entrega do Ponto"), "deliveredTime": ("签收时间", "Hora da assinatura"),
              "delivererName": ("派送员", "Entregador"), "deliveryFailedReason": ("问题件原因", "Motivo do problema"),
+             "receiveArea": ("收件人区", "Bairro do destinatário"),
              "deliverStationName": ("实际派送网点", "Ponto de entrega"), "transferOutStorageTime": ("二级分拨发件时间", "Saída do centro nível 02")}
-CAMPOS_HUB = list(COLUNAS.values()) + ["dispatchReceiptTime", "startDeliveryTime", "lastDeliveryTime", "delivererName", "deliveryFailedReason"]
+CAMPOS_HUB = list(COLUNAS.values()) + ["dispatchReceiptTime", "startDeliveryTime", "lastDeliveryTime", "delivererName", "deliveryFailedReason", "receiveArea"]
 STATUS_COD = {"Coletado": 3, "Recebido no hub": 6, "Expedido no hub": 7, "Recebido no ponto de entrega": 8, "Em rota de entrega": 9,
               "Pedido com anomalia": 11, "Em devolução ao embarcador": 15, "Devolvido pelo ponto": 17, "Recebido na devolução": 18,
               "Pacote armazenado": 29}
@@ -198,6 +203,11 @@ def _dt(s):
         return None
 
 
+def bairro(p):
+    x = unicodedata.normalize("NFD", str(p.get("receiveArea") or ""))
+    return " ".join("".join(c for c in x if unicodedata.category(c) != "Mn").upper().split())[:40] or "N/D"
+
+
 def embarcador(p):
     return str(p.get("channel") or p.get("customerName") or "–").upper()
 
@@ -231,8 +241,8 @@ NA_BASE = (8, 9, 11, 29)     # recebido na base, em rota, com problema, armazena
 def bases_colunas(abertos, agora):
     """28/12 (Gisele: "foca no Express"): tudo o que está na mão das bases agora. Em colunas e com dicionário; datas em dias até hoje."""
     hoje = agora.date()
-    dic, pos = {k: [] for k in "bucmtf"}, {k: {} for k in "bucmtf"}
-    col = {k: [] for k in ("w", "b", "u", "c", "m", "s", "a", "p", "l", "t", "f", "g")}
+    dic, pos = {k: [] for k in "bucmtfn"}, {k: {} for k in "bucmtfn"}
+    col = {k: [] for k in ("w", "b", "u", "c", "m", "s", "a", "p", "l", "t", "f", "g", "n")}
 
     def cod(k, v):
         v = str(v or "").strip()
@@ -257,7 +267,8 @@ def bases_colunas(abertos, agora):
         chegou = dias(p.get("dispatchReceiptTime"))
         for k, v in (("w", p["waybillNumber"]), ("b", cod("b", base)), ("u", cod("u", p.get("receiveState"))), ("c", cod("c", embarcador(p))),
                      ("m", cod("m", p.get("receiveCity"))), ("s", st), ("a", chegou), ("p", dias(p.get("customerAgingEndTime"))), ("l", dias(p.get("lastTrackTime"))),
-                     ("t", cod("t", p.get("delivererName"))), ("f", cod("f", (p.get("deliveryFailedReason") or "")[:60])), ("g", 1 if p.get("startDeliveryTime") else 0)):
+                     ("t", cod("t", p.get("delivererName"))), ("f", cod("f", (p.get("deliveryFailedReason") or "")[:60])), ("g", 1 if p.get("startDeliveryTime") else 0),
+                     ("n", cod("n", bairro(p)))):
             col[k].append(v)
     return {"gerado": agora.strftime("%d/%m/%Y %H:%M"), "hoje": hoje.isoformat(), "n": len(col["w"]), "dic": dic, "col": col, "vindo": [[k] + v for k, v in vindo.items()]}
 
@@ -350,16 +361,16 @@ def montar(pacs, agora, vindo=(), cams=(), abertos=()):
                 "Fora da área do HUB" if hub in AREA_HUB and uf_b not in AREA_HUB[hub] else "")
         p["_err"] = tipo
         if tipo:
-            erros.append([tipo, p["waybillNumber"], hub, base, uf_end, p.get("receiveCity"), (p.get("customerAgingEndTime") or "")[:10], p["_c"], p["_ch"], embarcador(p)])
+            erros.append([tipo, p["waybillNumber"], hub, base, uf_end, p.get("receiveCity"), (p.get("customerAgingEndTime") or "")[:10], p["_c"], p["_ch"], embarcador(p), bairro(p)])
         if p["_sb"] is not None and p["_sb"] >= LIM_PARADO:
             parados.append([p["waybillNumber"], hub, base, p.get("lastTrackTime"), p["_sb"], "ensacado" if p["_ens"] else "não separado",
-                            (p.get("customerAgingEndTime") or "")[:10], p["_c"], p.get("receiveCity"), embarcador(p)])
+                            (p.get("customerAgingEndTime") or "")[:10], p["_c"], p.get("receiveCity"), embarcador(p), bairro(p)])
         grupos.setdefault((hub, base), []).append(p)
 
     COLS = ["hub", "base", "uf", "total", "vencido", "hoje", "amanha", "semana", "depois", "sem_prazo",
             "chegada_mais_antiga", "horas_max", "horas_media", "prazo_mais_proximo",
             "venc_chegou", "venc_no_hub", "ensacados", "parados", "erros", "acima_24h", "acima_48h"]
-    resumo, resumo_emb, listas = [], [], {}
+    resumo, resumo_emb, resumo_loc, listas = [], [], [], {}
     ordem_fefo = {"vencido": 0, "hoje": 1, "amanha": 2, "semana": 3, "depois": 4, "sem_prazo": 5}
 
     def numeros(hub, base, L):   # uma linha com as colunas COLS
@@ -379,10 +390,12 @@ def montar(pacs, agora, vindo=(), cams=(), abertos=()):
 
     for (hub, base), L in grupos.items():
         resumo.append(numeros(hub, base, L))
-        por_emb = {}
+        por_emb, por_loc = {}, {}
         for p in L:
             por_emb.setdefault(embarcador(p), []).append(p)
+            por_loc.setdefault((embarcador(p), str(p.get("receiveCity") or "").upper(), bairro(p)), []).append(p)
         resumo_emb += [[emb] + numeros(hub, base, l) for emb, l in por_emb.items()]
+        resumo_loc += [list(k) + numeros(hub, base, l) for k, l in por_loc.items()]
         # a lista guarda os primeiros da fila nas DUAS ordens (botão FEFO / FIFO da dash): união dos 400 de cada
         fefo = sorted(L, key=lambda p: (p.get("customerAgingEndTime") or "9999", p["_ch"] or "9999"))[:LISTA_MAX]
         fifo = sorted(L, key=lambda p: (p["_ch"] or "9999", p.get("customerAgingEndTime") or "9999"))[:LISTA_MAX]
@@ -393,7 +406,7 @@ def montar(pacs, agora, vindo=(), cams=(), abertos=()):
                 uniao.append(p)
         listas[f"{hub}|{base}"] = [[p["waybillNumber"], (p.get("customerAgingEndTime") or "")[:10], p["_ch"],
                                     p["_h"], p["_c"], p.get("receiveCity"), p.get("merchantName"),
-                                    p.get("lastTrackTime"), p["_sb"], 1 if p["_ens"] else 0, p["_ov"], embarcador(p)] for p in uniao]
+                                    p.get("lastTrackTime"), p["_sb"], 1 if p["_ens"] else 0, p["_ov"], embarcador(p), bairro(p)] for p in uniao]
     resumo.sort(key=lambda r: (-r[4], -r[5], -r[3]))
     por_hb = {(r[0], r[1]): r for r in resumo}
 
@@ -508,13 +521,14 @@ def montar(pacs, agora, vindo=(), cams=(), abertos=()):
     semmov = sem_movimentacao(abertos, agora, classe) if abertos else None
     return {"gerado": agora.strftime("%d/%m/%Y %H:%M"), "hoje": hoje.isoformat(), "total": len(pacs), "semmov": semmov,
             "resumo": {"c": COLS, "d": resumo}, "resumo_emb": {"c": ["emb"] + COLS, "d": resumo_emb},
+            "_local": {"c": ["emb", "cidade", "bairro"] + COLS, "d": resumo_loc, "n": len(pacs), "gerado": agora.strftime("%d/%m/%Y %H:%M")},
             "lista_c": ["waybill", "prazo", "chegada_hub", "horas_no_hub", "classe", "cidade", "loja",
-                        "ultimo_bipe", "horas_sem_bipe", "ensacado", "origem_venc", "embarcador"], "listas": listas,
+                        "ultimo_bipe", "horas_sem_bipe", "ensacado", "origem_venc", "embarcador", "bairro"], "listas": listas,
             "ritmo": {"c": ["hub", "dia", "turno", "entrada", "saida", "cam_in", "cam_out"], "d": ritmo_d},
             "corte": {"c": ["hub", "base", "saidas_3d", "horarios", "proxima", "ultima_saida", "media_pacotes", "estoque", "urgentes", "ensacados", "rota"], "d": corte},
-            "parados": {"c": ["waybill", "hub", "base", "ultimo_bipe", "horas_sem_bipe", "situacao", "prazo", "classe", "cidade", "embarcador"],
+            "parados": {"c": ["waybill", "hub", "base", "ultimo_bipe", "horas_sem_bipe", "situacao", "prazo", "classe", "cidade", "embarcador", "bairro"],
                         "total": len(parados), "d": parados[:3000]},
-            "erros": {"c": ["tipo", "waybill", "hub", "base", "uf_endereco", "cidade", "prazo", "classe", "chegada_hub", "embarcador"],
+            "erros": {"c": ["tipo", "waybill", "hub", "base", "uf_endereco", "cidade", "prazo", "classe", "chegada_hub", "embarcador", "bairro"],
                       "total": len(erros), "cont": [[t, h, n] for (t, h), n in sorted(erros_cont.items())], "d": erros[:3000]},
             "chegando": {"c": ["origem", "hub", "placa", "saiu", "previsao", "horas_viagem", "total", "vencido", "hoje", "amanha", "bases", "embs"],
                          "d": chegando, "antigos": [[o, h, n, c] for (o, h), (n, c) in sorted(antigos.items(), key=lambda z: -z[1][0])]}}
@@ -556,13 +570,15 @@ def gravar(obj):
         hist.append({"quando": obj["gerado"], "por_faixa": sm["por_faixa"], "ge3_resp": porresp})
         obj["semmov_hist"] = hist[-40:]
     # arquivos separados: só a Dash Master lê, e só quando abrem a aba
-    for nome, tudo in ((ARQ_SEMBIPE, (obj.get("semmov") or {}).pop("_tudo", None)), (ARQ_BASES, obj.pop("_bases", None))):
+    for nome, tudo in ((ARQ_SEMBIPE, (obj.get("semmov") or {}).pop("_tudo", None)), (ARQ_BASES, obj.pop("_bases", None)), (ARQ_LOCAL, obj.pop("_local", None))):
         if not tudo:
             continue
         try:
             q = f"'{PASTA_SLA}' in parents and name = '{nome}' and trashed = false"
             g = svc.files().list(q=q, fields="files(id)", supportsAllDrives=True, includeItemsFromAllDrives=True).execute()["files"]
             if g:
+                if nome == ARQ_LOCAL:      # grande: vai compactado (gzip em base64)
+                    tudo = {"n": tudo["n"], "gerado": tudo["gerado"], "z": base64.b64encode(gzip.compress(json.dumps(tudo, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), 9)).decode("ascii")}
                 c2 = io.BytesIO(json.dumps(tudo, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
                 svc.files().update(fileId=g[0]["id"], media_body=MediaIoBaseUpload(c2, mimetype="application/json"), supportsAllDrives=True).execute()
                 log(f"{nome} gravado ({tudo['n']} pacotes, {c2.getbuffer().nbytes // 1024} KB)")

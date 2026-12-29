@@ -295,6 +295,7 @@ def _comum(df, hoje):
     t["indeniz_n"] = _sem_acento_upper(_col(df, "statusdaindenizacao"))
     t["motorista"] = _txt(_col(df, "entregador")).str.upper().replace("", "N/D")
     t["cidade"] = _txt(_col(df, "cidadedodestinatario")).str.upper().replace("", "N/D")
+    t["bairro"] = _sem_acento_upper(_col(df, "areaderecebimento")).str.replace(r"\s+", " ", regex=True).str.strip().str[:40].replace("", "N/D")
     t["valor"] = _valor(_col(df, "valordeclarado"))
     t["prazo"] = _data(_col(df, "horarioemquedeveserentregue"))
     t["entrada"] = _data(_col(df, "tempodeentradanoponto", "tempodeentrada"))
@@ -343,16 +344,21 @@ def _validacao(t):
 # ================================================================ SLA
 COLS_EMB_DIA = ["base", "emb", "dia", "dem", "suc", "demb", "sucb"]
 COLS_EMB_CAUSA = ["base", "emb", "causa", "pacotes"]
+LOCAL = ["cidade", "bairro", "motorista"]                      # filtros da Dash Master (28/12)
+COLS_CUBO = ["base", "emb"] + LOCAL + ["dia", "dem", "suc", "demb", "sucb"]
+COLS_CUBO_CAUSA = ["base", "emb"] + LOCAL + ["causa", "pacotes"]
 
 
 def _por_embarcador(t, entregue, entrega, a, b, ok_a, ok_b, no_mes, dia_hoje, hoje):
-    """SLA Anjun e SLA Base por base x embarcador x dia do prazo, e a causa de cada atraso do mês por base x embarcador."""
+    """SLA Anjun e SLA Base por base x embarcador x cidade x bairro x motorista x dia do prazo, e a causa de cada atraso do mês.
+    Devolve (dia por embarcador, causas por embarcador, tudo aberto por dia, causas abertas)."""
+    chave = ["base", "emb"] + LOCAL
     partes = []
     for nome, mask, data in (("dem", a, "prazo"), ("suc", ok_a, "prazo"), ("demb", b, "prazo_b"), ("sucb", ok_b, "prazo_b")):
         m = mask & no_mes(t[data])
-        partes.append(pd.DataFrame({"base": t.loc[m, "base"], "emb": t.loc[m, "emb"], "dia": t.loc[m, data].dt.day.astype(int), "k": nome}))
-    d = pd.concat(partes).groupby(["base", "emb", "dia", "k"]).size().unstack("k", fill_value=0).reset_index()
-    d = d[d["dia"] <= dia_hoje].reindex(columns=COLS_EMB_DIA, fill_value=0)
+        partes.append(pd.DataFrame({**{c: t.loc[m, c].astype(str) for c in chave}, "dia": t.loc[m, data].dt.day.astype(int), "k": nome}))
+    d = pd.concat(partes).groupby(chave + ["dia", "k"], observed=True).size().unstack("k", fill_value=0).reset_index()
+    d = d[d["dia"] <= dia_hoje].reindex(columns=COLS_CUBO, fill_value=0).reset_index(drop=True)
     # mesma regra (e mesma ordem) das CAUSAS de evolucao_mensal.py: se mudar lá, mudar aqui
     fora = t["status_n"].str.contains("DEVOLVIDO|CANCELADO|RETORNA|INSUCESSO", regex=True)
     x = t[t["prazo"].notna() & no_mes(t["prazo"]) & ~fora & ~(entregue & (entrega <= t["prazo"])) & (t["prazo"] < hoje)]
@@ -366,8 +372,9 @@ def _por_embarcador(t, entregue, entrega, a, b, ok_a, ok_b, no_mes, dia_hoje, ho
         x["motivo_n"].str.contains("PERDA", regex=False) | x["status_n"].str.contains("PERDA", regex=False),
         en > pz - um, x["motivo_n"] != "", sai > pz, sai > pz - um, sai.notna(), entregue.loc[x.index],
     ], [1, 3, 2, 4, 5, 6, 7, 8, 9, 10, 11], default=8)
-    c = pd.DataFrame({"base": x["base"], "emb": x["emb"], "causa": causa}).value_counts().rename("pacotes").reset_index()
-    return d.reset_index(drop=True), c
+    c = pd.DataFrame({**{k: x[k].astype(str) for k in chave}, "causa": causa}).value_counts().rename("pacotes").reset_index()
+    return (d.groupby(["base", "emb", "dia"])[["dem", "suc", "demb", "sucb"]].sum().reset_index(),
+            c.groupby(["base", "emb", "causa"])["pacotes"].sum().reset_index(), d, c)
 
 
 def calcular_sla(df, hoje=None):
@@ -470,10 +477,11 @@ def calcular_sla(df, hoje=None):
               if reg else pd.DataFrame(columns=["base", "dia"]))
     diario = diario[diario["dia"] <= dia_hoje]
     try:      # filtro Embarcador da Dash Master (28/12); erro aqui nunca derruba o SLA
-        emb_dia, emb_causa = _por_embarcador(t, entregue, entrega, a, b, ok_a, ok_b, no_mes, dia_hoje, hoje)
+        emb_dia, emb_causa, cubo, cubo_causa = _por_embarcador(t, entregue, entrega, a, b, ok_a, ok_b, no_mes, dia_hoje, hoje)
     except Exception as e:
         print(f"   [MATRIZ] SLA por embarcador não calculado ({type(e).__name__})")
         emb_dia, emb_causa = pd.DataFrame(columns=COLS_EMB_DIA), pd.DataFrame(columns=COLS_EMB_CAUSA)
+        cubo, cubo_causa = pd.DataFrame(columns=COLS_CUBO), pd.DataFrame(columns=COLS_CUBO_CAUSA)
 
     # ---- ofensores: motoristas e cidades
     p = pd.DataFrame({
@@ -559,7 +567,7 @@ def calcular_sla(df, hoje=None):
         g.insert(2, "tipo", tipo)
         partes_r.append(g)
     reinc = pd.concat(partes_r, ignore_index=True) if partes_r else pd.DataFrame(columns=["uf", "base", "tipo", "nome", "dias", "pacotes"])
-    return {"bases": bases, "emb_base": emb_base, "emb_uf": emb_uf, "diario": diario, "emb_dia": emb_dia, "emb_causa": emb_causa, "entradas": entradas,
+    return {"bases": bases, "emb_base": emb_base, "emb_uf": emb_uf, "diario": diario, "emb_dia": emb_dia, "emb_causa": emb_causa, "cubo": cubo, "cubo_causa": cubo_causa, "entradas": entradas,
             "dist_vol": dist_vol, "prod": prod, "reinc": reinc,
             "motoristas": motoristas, "cidades": cidades, "lista": lista, "tiktok": tiktok, "hoje": hoje, "ref": ref,
             "linhas_bd": len(df)}

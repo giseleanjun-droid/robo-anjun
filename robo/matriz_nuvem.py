@@ -461,6 +461,33 @@ def montar_emb(S):
             "cau": [[cod("b", x[0]), cod("e", x[1]), int(x[2]), int(x[3])] for x in c.itertuples(index=False)]}
 
 
+def montar_cubo(S, uf):
+    """SLA e causas de um estado por embarcador, cidade, bairro, motorista e dia: filtros da Dash Master. Em colunas, com
+    dicionário, e compactado (gzip em base64), porque aberto passa de vários MB."""
+    import base64
+    import datetime as _dt
+    import gzip
+    import json as _json
+    nomes = {"b": "base", "e": "emb", "c": "cidade", "a": "bairro", "m": "motorista"}
+    d, c = S.get("cubo", pd.DataFrame()), S.get("cubo_causa", pd.DataFrame())
+    if not len(d):
+        return None
+    d, c = d[d["base"].str[:2] == uf].sort_values(list(nomes.values()) + ["dia"]), c[c["base"].str[:2] == uf]
+    if not len(d):
+        return None
+    dic, D, C = {}, {}, {}
+    for k, col in nomes.items():
+        vals = sorted(set(d[col]) | set(c[col]))
+        pos = {v: i for i, v in enumerate(vals)}
+        dic[k], D[k], C[k] = vals, d[col].map(pos).tolist(), c[col].map(pos).tolist()
+    for k, col in (("d", "dia"), ("p", "dem"), ("q", "suc"), ("r", "demb"), ("s", "sucb")):
+        D[k] = d[col].astype(int).tolist()
+    C["x"], C["n"] = c["causa"].astype(int).tolist(), c["pacotes"].astype(int).tolist()
+    corpo = _json.dumps({"dic": dic, "dia": D, "cau": C}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return {"gerado": _dt.datetime.now(motor.FUSO).strftime("%d/%m/%Y %H:%M"), "mes": f"{S['hoje']:%Y-%m}", "n": len(d),
+            "z": base64.b64encode(gzip.compress(corpo, 9)).decode("ascii")}
+
+
 def enviar_extra(svc, pasta, extra, log=print, nome=None):
     import json as _json
     from googleapiclient.http import MediaIoBaseUpload
@@ -581,6 +608,13 @@ def publicar(svc, sessao, pasta, enviar, completo, log=print, srm=None, express=
             enviar_extra(svc, pasta, E, log, "_DASH_EMB.json")
     except Exception as e:
         log(f"   [MATRIZ] SLA por embarcador não enviado ({e})")
+    for uf in ("AC", "MS", "MT", "TO", "RO", "GO", "DF"):   # cidade, bairro e motorista: um arquivo por estado
+        try:
+            E = montar_cubo(S, uf)
+            if E:
+                enviar_extra(svc, pasta, E, log, f"_DASH_LOCAL_{uf}.json")
+        except Exception as e:
+            log(f"   [MATRIZ] SLA por cidade, bairro e motorista de {uf} não enviado ({type(e).__name__})")
 
     if id_dados:   # SLA + Backlog de todas as bases, compactado, para o robô público gravar as 95 planilhas
         try:
