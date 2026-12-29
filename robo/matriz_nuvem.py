@@ -355,7 +355,7 @@ def montar_extra(S, B, hist):
                                    "backlog", "na_base", "em_rota", "extravio",
                                    "cri_mes", "criados", "ds_mes", "ds_ok", "ds_ontem", "ds_ok_ontem", "ds_piso", "ds_sair"]),
         "piso": _tab(ps, ["base", "waybill", "cidade", "emb", "entrada", "limite", "prazo_b", "dias", "status", "piso"]),
-        "regra_sla": 2,   # 2 = regra única de 29/12: mês até ontem, sem pedido criado, +1 dia no SLA Base para quem entrou após 09h
+        "regra_sla": 2,   # 2 = regra única de 29/12: mês até ontem, sem pedido criado, SLA Base = horário solicitado (sem +1 dia)
         "prod": _tab(S.get("prod"), ["uf", "base", "entregas_dia", "motoristas_dia", "por_motorista", "dias"], {"entregas_dia": 1, "motoristas_dia": 1, "por_motorista": 1}),
         "bl": _tab(B["bases"], ["uf", "base", "total", "valor", "vencidos", "vence_hoje", "extravio", "perdas", "valor_perdas",
                                 "rota", "estoque", "outra_regiao", "outros", "age_mais7", "age7", "age6", "age5", "age4", "age3", "age2", "age1"],

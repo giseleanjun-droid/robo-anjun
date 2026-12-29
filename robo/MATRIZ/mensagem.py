@@ -70,7 +70,7 @@ def montar(base, data_txt, ontem_txt, s, se, b, ant, tiktok, ofensores, link):
         m += "📈 *PERFORMANCE SLA BASE*\n"
         m += f"✅ Ontem ({ontem_txt}): *{pct(s['sla_b_ontem'])}*{tend_pct(s['sla_b_ontem'], ant.get('sla_b_ontem'))}\n"
         m += f"🏆 {rot_mes}: *{pct(s['sla_b_mes'])}*\n\n"
-        if s.get("ds_mes"):   # 29/12: entrou após 09h ganha 1 dia, mas tem que sair cedo no dia seguinte
+        if s.get("ds_mes"):   # 29/12: entrou após 09h tem que sair cedo no dia seguinte
             m += "🌅 *SAÍDA CEDO PARA ROTA (ATÉ 10H)*\n"
             m += f"✅ Mês: *{pct(s.get('pct_ds'))}* · 🧱 No piso agora: *{_br(s.get('ds_piso') or 0)}*\n"
             if s.get("ds_sair"):

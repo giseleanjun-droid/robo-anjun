@@ -150,8 +150,6 @@ def resumos(df, ano, mes, uf, fonte):
         if ok.any() else pd.Series(dtype=float)
     estim = entrada + pd.to_timedelta(cidade.map(moda).fillna(2), unit="D")
     prazo_b = prazo_b.fillna(estim)
-    # 29/12 (Gisele): a mesma regra do robô (MATRIZ/motor.py) em todos os lugares: entrou a partir das 09h -> +1 dia no SLA Base
-    prazo_b = prazo_b + pd.to_timedelta((entrada.dt.hour >= 9).fillna(False).astype(int), unit="D")
 
     no_mes = lambda d: (d.dt.year == ano) & (d.dt.month == mes)
     a = no_mes(prazo) & ~devolvido & ~criado

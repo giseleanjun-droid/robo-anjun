@@ -27,7 +27,7 @@ DIAS_EXTRAVIO = 7            # parado há MAIS de 7 dias
 DIAS_VENCIDO_VIRA_PERDA = 20
 PRAZO_BASE_PADRAO_DIAS = 2
 MIN_ROTA = 30               # rota só "fecha" com 30 pacotes da cidade: abaixo disso o atraso é justificado (regra Gisele)
-HORA_CORTE = 9               # entrou às 09:00 ou depois -> SLA Base +1 dia (e conta como "recebido após o horário")
+HORA_CORTE = 9               # entrou às 09:00 ou depois (não muda o SLA Base desde 29/12; conta como "recebido após o horário")
 HORA_SAIDA = 10              # entrou a partir das 09h -> tem que sair para rota até as 10h do dia útil seguinte
 # feriados nacionais fixos (mês, dia): não contam como dia útil seguinte
 FERIADOS = {(1, 1), (4, 21), (5, 1), (9, 7), (10, 12), (11, 2), (11, 15), (11, 20), (12, 25)}
@@ -202,7 +202,7 @@ def _dias_pela_malha(cep, base, cidade):
 
 def _prazo_base(prazo_b, entrada, cidade, dias_malha=None):
     """SLA Base: pela malha (entrada + 24/48/72h); fora da malha, o "Horário de entrega solicitado" do SRM;
-    vazio: entrada + dias mais comuns da cidade (aprendidos do próprio BD), senão 2. Depois, +1 dia se entrou após 08:59."""
+    vazio: entrada + dias mais comuns da cidade (aprendidos do próprio BD), senão 2."""
     dias = ((prazo_b - entrada).dt.total_seconds() / 86400).round()
     ok = dias.notna() & (dias > 0)
     if ok.any():
@@ -214,9 +214,9 @@ def _prazo_base(prazo_b, entrada, cidade, dias_malha=None):
     if USAR_MALHA and dias_malha is not None:
         pela_malha = entrada + pd.to_timedelta(dias_malha, unit="D")
         prazo_b = pela_malha.where(dias_malha.notna() & entrada.notna(), prazo_b)
-    # Regra de todos os estados: pacote que entra na base DEPOIS das 08:59 ganha +1 dia no SLA Base.
-    # (o SRM não aplica: o "Horário de entrega solicitado" é sempre entrada + N dias no mesmo horário)
-    return prazo_b + pd.to_timedelta(entrou_apos_corte(entrada).astype(int), unit="D")
+    # 29/12 (Gisele, "pode tirar"): sem +1 dia para quem entra às 09h ou depois. O "Horário de entrega solicitado" já é
+    # entrada + N dias no mesmo horário; o dia a mais contava a chegada tarde duas vezes.
+    return prazo_b
 
 
 def entrou_apos_corte(entrada):

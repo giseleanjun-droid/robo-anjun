@@ -162,7 +162,7 @@ def aba_resumo_estados(wb, S, B, carimbo):
 
 def aba_sla_bases(wb, S, carimbo):
     ws = wb.create_sheet("📈 SLA POR BASE")
-    _titulo(ws, "📈 SLA POR BASE — mês até ontem, sem pedidos criados · SLA Base com +1 dia para quem entrou após 09h (Meta 98%)", carimbo)
+    _titulo(ws, "📈 SLA POR BASE — mês até ontem, sem pedidos criados (Meta 98%)", carimbo)
     b = S["bases"].copy()
     eb = S["emb_base"].set_index(["base", "emb"])
     def e(base, emb, k):
@@ -208,7 +208,7 @@ def aba_sla_diario(wb, S, carimbo):
              ("🌅 Entrou após 09h: saiu até 10h do dia seguinte %", "ds_ok", "ds"),
              ("🎵 TikTok SLA Anjun %", "suc_TIKTOK", "dem_TIKTOK"), ("🎵 TikTok SLA Base %", "sucb_TIKTOK", "demb_TIKTOK")]
     cont = [("Pacotes do dia SLA Anjun", "dem"), ("Entregue (Baixas)", "entregue"), ("Recebido", "recebido"),
-            ("Recebido após 09h (+1 dia SLA Base)", "recebido_apos9"),
+            ("Recebido após 09h", "recebido_apos9"),
             ("Chegou atrasado do dia", "chegou_atrasado"), ("Pacotes com problema", "problema")]
     for c in {x for _, a, b in nomes for x in (a, b)} | {b for _, b in cont}:
         if c not in d.columns:
@@ -269,7 +269,7 @@ def aba_dia_seguinte(wb, S, carimbo):
 
 
 def aba_entradas(wb, S, carimbo):
-    """Quanto chega na base DEPOIS das 09h (ganha +1 dia no SLA Base) — para cobrar transporte e HUB."""
+    """Quanto chega na base DEPOIS das 09h — para cobrar transporte e HUB."""
     e = S.get("entradas")
     if e is None or e.empty:
         return
@@ -277,7 +277,7 @@ def aba_entradas(wb, S, carimbo):
     ontem = (hoje - dt.timedelta(days=1)).day if hoje.day > 1 else None
     corte = f"{motor.HORA_CORTE:02d}h"
     ws = wb.create_sheet(f"🚚 ENTRADA APÓS {corte}")
-    _titulo(ws, f"🚚 PACOTES QUE ENTRARAM NA BASE A PARTIR DAS {corte} (ganham +1 dia no SLA Base) — por HUB e base", carimbo)
+    _titulo(ws, f"🚚 PACOTES QUE ENTRARAM NA BASE A PARTIR DAS {corte} — por HUB e base", carimbo)
     chave = ["uf", "hub", "base"]
     mes = e.groupby(chave)[["recebidos", "apos_corte"]].sum()
     on = e[e["dia"] == ontem].set_index(chave) if ontem else e.iloc[0:0].set_index(chave)
