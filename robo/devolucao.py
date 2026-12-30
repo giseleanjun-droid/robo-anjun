@@ -43,6 +43,11 @@ from API import express_api  # noqa: E402
 PASTA_SLA = os.environ.get("PASTA_SLA", "1TbyGzripz0UWUOeLjuy0qbyVToOt3uyi")
 NOME_PLANILHA = os.environ.get("AVISO_PLANILHA", "Devolução de pacotes - bases")
 UFS = os.environ.get("UFS_DEVOLUCAO", "GO DF TO MS MT AC RO").split()
+# 30/12 (Gisele): a conferência pacote a pacote (que pesa no Express) é só para bases de GO, DF e TO. A exportação continua com todos
+# os destinos, porque uma base de GO pode estar com pacote de MT.
+UFS_BASE = os.environ.get("UFS_BASES_DEVOLUCAO", "GO DF TO").split()
+PAUSADO = "⏸️ Sem acompanhamento"
+AVISO_PARADOS = " · MT, MS, RO e AC sem acompanhamento desde 30/12/2026"      # aparece no topo da dash; apagar se voltarem
 DIAS_CRIACAO = int(os.environ.get("DIAS_CRIACAO_DEVOLUCAO", "75"))
 STATUS_EM_BASE = [8, 9, 11]   # Recebido no ponto de entrega / Em rota de entrega / Pedido com anomalia
 DIAS_COBRAR_HUB = 2           # devolvido pela base há 2+ dias sem bipe de chegada no HUB -> cobrar o HUB
@@ -390,7 +395,7 @@ def candidatos_fora(ds):
     out = {}
     for i, w in enumerate(C["w"]):
         d, r = D["b"][C["b"][i]], D["r"][C["r"][i]]
-        if C["s"][i] != 9 and r and r != d and d[:2] in UFS and eh_base(d):
+        if C["s"][i] != 9 and r and r != d and d[:2] in UFS and eh_base(d) and (d[:2] in UFS_BASE or r[:2] in UFS_BASE):
             motivo = D["f"][C["f"][i]] if "f" in C else ""
             if not re.match(r"perda confirmada|pacote roubado", motivo, re.I):      # perda já lançada: não há o que devolver
                 out[w] = (C["p"][i], motivo)
@@ -440,7 +445,7 @@ def em_outro_lugar(e, ds, A, B, df, perdas):
     O["Quem bipou"] = O["Número do Waybill"].map(login).fillna("")
     # os que faltavam na lista: o último bipe é de uma base nossa e o pacote é de outra
     ja = set(A["Número do Waybill"]) | set(B["Número do Waybill"])
-    N = O[O["Tipo"].eq("Outra base") & ~O["Número do Waybill"].isin(ja) & ~O["Último rastreio"].str.contains(JA_SAIU)]
+    N = O[O["Tipo"].eq("Outra base") & O["Onde está (último bipe)"].str[:2].isin(UFS_BASE) & ~O["Número do Waybill"].isin(ja) & ~O["Último rastreio"].str.contains(JA_SAIU)]
     m = df.drop_duplicates("Número do Waybill").set_index("Número do Waybill")
     pega = lambda c: N["Número do Waybill"].map(m[c]) if c in m.columns else ""
     quando = N["Último bipe em"].dt.strftime("%d-%m-%Y %H:%M:%S").fillna("")
@@ -522,8 +527,14 @@ def atualizar_controle(ctrl, A, B, e, df=None):
             ctrl.at[aj, "Situação desde"] = hoje
         ctrl.at[aj, "Situação"] = "⏳ Pendente na base"
         ctrl.at[aj, "Detalhe do rastreio"] = ""
+    # estado que saiu do acompanhamento: para de consultar e não conta mais como pendente
+    st = ctrl["Situação"].astype(str)
+    sai = ~ctrl["UF"].astype(str).isin(UFS_BASE) & ~st.str.startswith(FINAIS + (PAUSADO,))
+    ctrl.loc[sai, "Detalhe do rastreio"] = "última situação: " + st[sai]
+    ctrl.loc[sai, "Situação desde"] = hoje
+    ctrl.loc[sai, "Situação"] = f"{PAUSADO} desde {hoje}"
     # quem NÃO está mais na lista de hoje e ainda não tem situação final: consulta o rastreio
-    fora = [aj for aj in ctrl.index if aj not in novo.index and not str(ctrl.at[aj, "Situação"]).startswith(FINAIS + SEGUE_HUB)]
+    fora = [aj for aj in ctrl.index if aj not in novo.index and ctrl.at[aj, "UF"] in UFS_BASE and not str(ctrl.at[aj, "Situação"]).startswith(FINAIS + SEGUE_HUB)]
     log(f"controle: {len(novo)} na lista hoje · {len(fora)} saíram da lista e serão rastreados")
 
     def um(aj):
@@ -626,7 +637,7 @@ def montar_planilha(caminho, A, B, ctrl, evol, links, chegada, evuf=None, O=None
     ws.title = "📢 AVISO"
     aviso = [
         "📢 CONTROLE DE DEVOLUÇÃO DAS BASES (planilha da Gisele · as bases veem só a aba 🚨 DEVOLUÇÃO URGENTE na planilha delas)",
-        f"Atualizado em {agora:%d/%m/%Y %H:%M} · fonte: Express (consulta de pacotes) · pacotes em base de {', '.join(UFS)}",
+        f"Atualizado em {agora:%d/%m/%Y %H:%M} · fonte: Express (consulta de pacotes) · pacotes em base de {', '.join(UFS_BASE)}{AVISO_PARADOS}",
         "",
         "REGRA (prioridade): 1º 🟣 INTERCEPTADO = devolver HOJE · 2º 🔄 NÃO PERTENCE À BASE (Ponto de entrada ≠ Ponto de pré-entrega) = até amanhã",
         "                    3º 🔴 VENCIDO (20+ dias na base) = HOJE · 4º 🟠 7+ dias na base / avariado-retorno = em até 2 dias (senão vira extravio)",
@@ -744,6 +755,8 @@ def main():
                             "Chegou em": df.loc[em_base, "Chegou na base em"]})
     A, B = classificar(df, perdas)
     log(f"pela regra: não pertence à base {len(A)} · devolver {len(B)}")
+    A, B = A[A["UF"].isin(UFS_BASE)].copy(), B[B["UF"].isin(UFS_BASE)].copy()
+    log(f"só bases de {' '.join(UFS_BASE)}: não pertence à base {len(A)} · devolver {len(B)}")
     A, B = confirmar_lista(A, B, e)
     log(f"não pertence à base: {len(A)} · devolver: {len(B)} {B['Motivo'].str[:12].value_counts().to_dict()}")
     try:
@@ -769,7 +782,7 @@ def main():
     if len(evuf) and "Data" in evuf.columns:
         evuf = evuf[evuf["Data"] != lin["Data"]]
     linhas = []
-    for uf in sorted(set(ctrl["UF"].astype(str)) - {""}):
+    for uf in sorted(set(ctrl["UF"].astype(str)) & set(UFS_BASE)):
         l = linha_evolucao(ctrl[ctrl["UF"].astype(str) == uf])
         linhas.append({"Data": l["Data"], "Hora": l["Hora"], "UF": uf, **{k: v for k, v in l.items() if k not in ("Data", "Hora")}})
     evuf = pd.concat([evuf, pd.DataFrame(linhas)], ignore_index=True)
