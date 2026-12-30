@@ -43,11 +43,12 @@ from API import express_api  # noqa: E402
 PASTA_SLA = os.environ.get("PASTA_SLA", "1TbyGzripz0UWUOeLjuy0qbyVToOt3uyi")
 NOME_PLANILHA = os.environ.get("AVISO_PLANILHA", "Devolução de pacotes - bases")
 UFS = os.environ.get("UFS_DEVOLUCAO", "GO DF TO MS MT AC RO").split()
-# 30/12 (Gisele): a conferência pacote a pacote (que pesa no Express) é só para bases de GO, DF e TO. A exportação continua com todos
-# os destinos, porque uma base de GO pode estar com pacote de MT.
-UFS_BASE = os.environ.get("UFS_BASES_DEVOLUCAO", "GO DF TO").split()
+# 30/12 (Gisele): dash e planilhas de devolução continuam atualizando para TODOS os estados (ela reporta à diretoria); só as MENSAGENS
+# ficaram em GO, DF e TO (aviso.py). UFS_BASES_DEVOLUCAO permite limitar a conferência, se um dia for preciso.
+UFS_BASE = os.environ.get("UFS_BASES_DEVOLUCAO", " ".join(UFS)).split()
 PAUSADO = "⏸️ Sem acompanhamento"
-AVISO_PARADOS = " · MT, MS, RO e AC sem acompanhamento desde 30/12/2026"      # aparece no topo da dash; apagar se voltarem
+_FORA = [u for u in UFS if u not in UFS_BASE]
+AVISO_PARADOS = f" · {', '.join(_FORA)} sem acompanhamento" if _FORA else ""
 DIAS_CRIACAO = int(os.environ.get("DIAS_CRIACAO_DEVOLUCAO", "75"))
 STATUS_EM_BASE = [8, 9, 11]   # Recebido no ponto de entrega / Em rota de entrega / Pedido com anomalia
 DIAS_COBRAR_HUB = 2           # devolvido pela base há 2+ dias sem bipe de chegada no HUB -> cobrar o HUB
