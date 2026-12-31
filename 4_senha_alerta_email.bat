@@ -11,8 +11,8 @@ cd /d "%~dp0"
 set PYTHON_EXE=C:\Python314\python.exe
 if not exist "%PYTHON_EXE%" set PYTHON_EXE=python
 
-set REMET=gisele.anjun@gmail.com
-set DEST=gisele.anjun@gmail.com
+set /p REMET=Digite o seu e-mail do Gmail e aperte ENTER:
+set DEST=%REMET%
 echo E-mail que ENVIA e RECEBE o alerta: %REMET%
 set /p SENHA=Cole a SENHA DE APP do Gmail (16 letras) e aperte ENTER:
 set SENHA=%SENHA: =%
