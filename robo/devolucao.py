@@ -46,6 +46,8 @@ UFS = os.environ.get("UFS_DEVOLUCAO", "GO DF TO MS MT AC RO").split()
 # 30/12 (Gisele): dash e planilhas de devolução continuam atualizando para TODOS os estados (ela reporta à diretoria); só as MENSAGENS
 # ficaram em GO, DF e TO (aviso.py). UFS_BASES_DEVOLUCAO permite limitar a conferência, se um dia for preciso.
 UFS_BASE = os.environ.get("UFS_BASES_DEVOLUCAO", " ".join(UFS)).split()
+# 31/12 (Gisele): "vai fazendo devagarzinho". De madrugada há tempo: menos consultas ao mesmo tempo no Express
+PARALELO = int(os.environ.get("DEVOL_PARALELO") or (4 if dt.datetime.now().hour < 7 else 6))
 PAUSADO = "⏸️ Sem acompanhamento"
 _FORA = [u for u in UFS if u not in UFS_BASE]
 AVISO_PARADOS = f" · {', '.join(_FORA)} sem acompanhamento" if _FORA else ""
@@ -207,7 +209,7 @@ def confirmar_lista(A, B, e):
     res = {}
     def um(a):
         return a[0], conferir_na_base(rastreio(e, a[0]), a[1])
-    with cf.ThreadPoolExecutor(max_workers=6) as ex:
+    with cf.ThreadPoolExecutor(max_workers=PARALELO) as ex:
         for wb, r in ex.map(um, zip(todos["Número do Waybill"], todos["Ponto de entrada"])):
             res[wb] = r
     fora = pd.Series({wb: r[1] for wb, r in res.items() if not r[0]}, dtype=str)
@@ -441,7 +443,7 @@ def em_outro_lugar(e, ds, A, B, df, perdas):
         ev = rastreio(e, w) or []
         m = next((m for m in (LOGIN_RE.search(x.get("status") or "") for x in ev if (x.get("siteName") or "").isascii()) if m), None)
         return w, m.group(1).strip() if m else ""
-    with cf.ThreadPoolExecutor(max_workers=6) as ex:
+    with cf.ThreadPoolExecutor(max_workers=PARALELO) as ex:
         login.update(ex.map(quem, falta))
     O["Quem bipou"] = O["Número do Waybill"].map(login).fillna("")
     # os que faltavam na lista: o último bipe é de uma base nossa e o pacote é de outra
@@ -545,7 +547,7 @@ def atualizar_controle(ctrl, A, B, e, df=None):
     if df is not None:
         m = df[df["Status do Pacote"].isin(["Recebido no ponto de entrega", "Em rota de entrega", "Pedido com anomalia"])]
         mapa = dict(zip(m["Número do Waybill"], zip(m["Ponto de entrada"].fillna(""), m["Ponto de Pré-entrega"].fillna(""))))
-    with cf.ThreadPoolExecutor(max_workers=6) as ex:
+    with cf.ThreadPoolExecutor(max_workers=PARALELO) as ex:
         for aj, ev in ex.map(um, fora):
             base = ctrl.at[aj, "Base"]
             sit, quando, det = situacao_rastreio(ev, base)
