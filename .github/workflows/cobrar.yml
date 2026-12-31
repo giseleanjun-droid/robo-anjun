@@ -1,0 +1,76 @@
+name: Cobrar entrega (motoristas GO e DF)
+
+on:
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: "contar (só mostra as contagens) | enviar (cobra os motoristas)"
+        default: "contar"
+      turno:
+        description: "AAAA-MM-DD-HHh: cada turno só é cobrado uma vez"
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cobrar-entrega
+  cancel-in-progress: false
+
+jobs:
+  cobrar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TZ: America/Sao_Paulo
+      MODO: ${{ github.event.inputs.modo }}
+      TURNO: ${{ github.event.inputs.turno }}
+      SRM_SESSAO: /tmp/segredos/SRM.json
+      DRIVE_TOKEN: /tmp/segredos/token_drive.json
+    steps:
+      - name: Turno obrigatório para cobrar
+        if: github.event.inputs.modo == 'enviar' && github.event.inputs.turno == ''
+        run: echo "informe o turno" && exit 1
+      - name: Este turno já foi cobrado?
+        id: trava
+        if: github.event.inputs.modo == 'enviar'
+        uses: actions/cache/restore@v4
+        with:
+          path: cobrado.txt
+          key: cobrar-${{ github.event.inputs.turno }}
+          lookup-only: true
+      - uses: actions/checkout@v4
+        if: steps.trava.outputs.cache-hit != 'true'
+        with:
+          repository: giseleanjun-droid/robo-anjun-codigo
+          ssh-key: ${{ secrets.CODIGO_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        if: steps.trava.outputs.cache-hit != 'true'
+        with:
+          python-version: "3.12"
+      - name: Preparar
+        if: steps.trava.outputs.cache-hit != 'true'
+        env:
+          SRM_JSON: ${{ secrets.SRM_JSON }}
+          DRIVE_TOKEN_JSON: ${{ secrets.DRIVE_TOKEN_JSON }}
+        run: |
+          pip install -q requests google-api-python-client google-auth
+          mkdir -p /tmp/segredos
+          printf '%s' "$SRM_JSON" > /tmp/segredos/SRM.json
+          printf '%s' "$DRIVE_TOKEN_JSON" > /tmp/segredos/token_drive.json
+          chmod 600 /tmp/segredos/*
+          date > cobrado.txt
+      - name: Travar o turno
+        if: steps.trava.outputs.cache-hit != 'true' && github.event.inputs.modo == 'enviar'
+        uses: actions/cache/save@v4
+        with:
+          path: cobrado.txt
+          key: cobrar-${{ github.event.inputs.turno }}
+      - name: Cobrar entrega
+        if: steps.trava.outputs.cache-hit != 'true'
+        working-directory: robo
+        run: python -u cobrar.py
+      - name: Apagar segredos
+        if: always()
+        run: rm -rf /tmp/segredos
