@@ -92,7 +92,15 @@ class SRM:
         })
 
     def _post(self, caminho, corpo, timeout=180):
-        r = self.http.post(BASE_URL + caminho, json=corpo, timeout=timeout)
+        try:
+            r = self.http.post(BASE_URL + caminho, json=corpo, timeout=timeout)
+        except requests.exceptions.ConnectionError as e:
+            # 01/01: depois de uma espera longa o SRM fecha as conexoes guardadas e o pedido nem sai (Broken pipe).
+            # So nesse caso abre conexao nova e repete; tempo esgotado nao repete (o pedido pode ter chegado).
+            if not any(x in str(e) for x in ("Broken pipe", "RemoteDisconnected", "Connection reset")):
+                raise
+            self.http.close()
+            r = self.http.post(BASE_URL + caminho, json=corpo, timeout=timeout)
         if r.status_code in (401, 403):
             raise SessaoExpirada(f"HTTP {r.status_code} em {caminho}")
         if r.status_code >= 500 or r.status_code == 504:
@@ -225,7 +233,7 @@ class SRM:
             pag += 1
         return out if todas else [r for r in out if not r.get("closedLoopTime")]
 
-    def exportar_perdas(self, inicio, fim, destino, is_test=1, timeout_min=20):
+    def exportar_perdas(self, inicio, fim, destino, is_test=1, timeout_min=10):
         """Centro de Gestão > Gestão da Qualidade > Controle de Perdas > "Exportar" (02/12): o mesmo arquivo que
         a Gisele baixava à mão para a pasta "3. Controle de Perdas" (N. Perdas_Mês). Filtro = Tempo de
         Determinação de Responsabilidade. Retorna True (baixou) ou "SEM_DADOS"."""
