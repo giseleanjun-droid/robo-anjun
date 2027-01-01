@@ -101,6 +101,13 @@ PASTA_PERDAS = evolucao_mensal.PASTA_PERDAS   # "3. Controle de Perdas"
 DIAS_FECHAR_MES_PERDAS = 5   # até o dia 5 o mês anterior ainda é regravado
 
 
+def perdas_de_outro_ano(nome, ano):
+    """01/01/2027: "1. Perdas_Janeiro" não tem o ano no nome; sem isto, janeiro/2027 apagaria janeiro/2026. Vale o ano em que foi criada."""
+    import drive_api
+    f = [x for x in evolucao_mensal._filhos(drive_api._svc(), PASTA_PERDAS, f"and name = '{nome}'")]
+    return bool(f) and max(int(x["createdTime"][:4]) for x in f) < ano
+
+
 def salvar_perdas_mes(srm):
     """Exporta o Controle de Perdas do SRM e grava "N. Perdas_Mês" na pasta de perdas (nunca derruba a rodada)."""
     hoje = hoje_rodada()
@@ -113,6 +120,9 @@ def salvar_perdas_mes(srm):
         nome = f"{ini.month}. Perdas_{evolucao_mensal.MESES[ini.month - 1]}"
         arq = Path(TEMP) / f"PERDAS_{ini:%Y_%m}.xlsx"
         try:
+            if perdas_de_outro_ano(nome, ini.year):
+                log(f"[AVISO] {nome}: a planilha da pasta é de outro ano - mantida como está (crie a de {ini.year} para eu gravar)")
+                continue
             if srm.exportar_perdas(ini.isoformat(), fim.isoformat(), arq) is True:
                 atualizar_planilha(arq, PASTA_PERDAS, nome)
                 log(f"OK {nome}: gravado na pasta de Controle de Perdas")
@@ -230,6 +240,55 @@ def prazo_mes_seguinte(srm, grupo):
         return pd.DataFrame()
 
 
+# ---- virada do mês (01/01/2027, Gisele): no dia 1 a dash mostra só o ÚLTIMO DIA do mês que fechou + o mês novo; o mês fechado inteiro
+# vai para a pasta dele ("12. Dezembro"). Do dia 2 em diante o mês passado não aparece mais na dash.
+def _prazo(df):
+    return evolucao_mensal._data(evolucao_mensal._col(df, "horarioemquedeveserentregue"))
+
+
+def pasta_do_mes(ano, mes):
+    import drive_api
+    return next((i for a, m, i in evolucao_mensal.pastas_dos_meses(drive_api._svc(), PASTA_SLA) if (a, m) == (ano, mes)), None)
+
+
+def guardar_mes_fechado(uf, df, fim):
+    """Grava o mês fechado nos BD_<UF> da pasta do mês (o Despertador deixa as planilhas criadas). Falhar aqui não derruba a rodada."""
+    try:
+        p = _prazo(df)
+        mes = df[(p.dt.year == fim.year) & (p.dt.month == fim.month)].reset_index(drop=True)
+        pasta = pasta_do_mes(fim.year, fim.month)
+        if mes.empty or not pasta or not planilha_existe(pasta, f"BD_{uf}"):
+            log(f"   [AVISO] {uf}: {fim:%m/%Y} não guardado (sem dados ou sem BD_{uf} na pasta do mês)")
+            return
+        enx, _ = enxugar_bd(mes)
+        partes = dividir_bd(enx)
+        tem2 = planilha_existe(pasta, f"BD_{uf}_2")
+        if len(partes) == 2 and not tem2:
+            log(f"   [AVISO] {uf}: {fim:%m/%Y} não cabe numa planilha e falta BD_{uf}_2 na pasta do mês - não guardado")
+            return
+        gravar(partes[0], pasta, f"BD_{uf}")
+        if tem2:
+            gravar(partes[1] if len(partes) == 2 else enx.head(0), pasta, f"BD_{uf}_2")
+        log(f"OK {uf}: {fim:%m/%Y} guardado na pasta do mês ({fmt(len(mes))} linhas)")
+    except SessaoExpirada:
+        raise
+    except Exception as e:
+        log(f"   [AVISO] {uf}: {fim:%m/%Y} não guardado na pasta do mês ({e})")
+
+
+def mes_fechado(uf, fim):
+    """O mês fechado, lido da pasta dele: nas rodadas da tarde do dia 1 os totais do "mês" ainda são os dele."""
+    try:
+        import drive_api
+        from google.auth.transport.requests import AuthorizedSession
+        svc = drive_api._svc()
+        ids = next((i for a, m, u, i, _ in evolucao_mensal.fontes_mensais(svc, PASTA_SLA) if (a, m, u) == (fim.year, fim.month, uf)), None)
+        return evolucao_mensal.ler_varias(AuthorizedSession(svc._http.credentials), ids) if ids else pd.DataFrame()
+    except Exception as e:
+        log(f"   [AVISO] {uf}: {fim:%m/%Y} não lido da pasta do mês ({e})")
+        return pd.DataFrame()
+
+
 def sla(srm, grupo):
     """Uma exportacao para o grupo de estados -> uma planilha BD_<UF> por estado."""
     t0 = time.time()
@@ -237,10 +296,11 @@ def sla(srm, grupo):
     limpar_temp("SLA")
     ini, fim = mes_atual()
     arquivos = []
-    # só na rodada da madrugada: de dia o SRM fica lento e o mês inteiro a mais estoura o tempo (01/12)
-    if hoje_rodada().day == 1 and RODADA == "04h17":   # dia 1: traz também o mês que fechou (ontem e o "mês" das mensagens são dele)
-        fim_ant = dt.date.fromisoformat(ini) - dt.timedelta(days=1)
-        arquivos += exportar_periodo(srm, grupo, fim_ant.replace(day=1).isoformat(), fim_ant.isoformat(),
+    # dia 1: de madrugada traz o mês que fechou inteiro; de dia (SRM lento, 01/12) só o último dia dele
+    dia1, fim_ant = hoje_rodada().day == 1, dt.date.fromisoformat(ini) - dt.timedelta(days=1)
+    cheio = dia1 and RODADA == "04h17"
+    if dia1:
+        arquivos += exportar_periodo(srm, grupo, (fim_ant.replace(day=1) if cheio else fim_ant).isoformat(), fim_ant.isoformat(),
                                      TEMPO_ESTIMADO_ENTREGA, TEMP, "SLA_ANT")
     arquivos += exportar_periodo(srm, grupo, ini, fim, TEMPO_ESTIMADO_ENTREGA, TEMP, "SLA")
     if not arquivos:
@@ -258,7 +318,17 @@ def sla(srm, grupo):
         except Exception as e:
             log(f"   [EVOLUCAO] {uf}: {e}")
         if matriz_nuvem:
-            matriz_nuvem.coletar("SLA", uf, bruto, log)
+            completo = bruto
+            if dia1 and not cheio:   # o "mês" das mensagens de hoje é o que fechou: junta os outros dias dele
+                ant = mes_fechado(uf, fim_ant)
+                if len(ant):
+                    completo = pd.concat([ant[_prazo(ant) < pd.Timestamp(fim_ant)], bruto], ignore_index=True)
+            matriz_nuvem.coletar("SLA", uf, completo, log)
+        if dia1:
+            if cheio:
+                guardar_mes_fechado(uf, bruto, fim_ant)
+            pz = _prazo(bruto)
+            bruto = bruto[~(pz < pd.Timestamp(fim_ant))].reset_index(drop=True)
         df, resumo = enxugar_bd(bruto)
         log(f"SLA {uf}: {resumo}")
         partes_bd = dividir_bd(df)

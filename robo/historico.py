@@ -26,13 +26,13 @@ from run_cloud import GRUPOS_SLA, PASTA_SLA, TEMP, ler, limpar_temp, log, separa
 SAIDA = BASE / "historico_saida"
 
 
-def planilhas_do_mes(mes):
+def planilhas_do_mes(mes, ano=None):
     """{UF: (id, nome)} dos BD_<UF> (ou 'Copia de BD_<UF>') na pasta 'N. Mes' do SLA."""
     import re
     import drive_api
     svc = drive_api._svc()
-    pastas = ev._filhos(svc, PASTA_SLA, f"and mimeType = '{ev.PASTA_MIME}'")
-    pasta = next((p for p in pastas if re.match(rf"\s*{mes}\s*\.", p["name"])), None)
+    achadas = [(a, i) for a, m, i in ev.pastas_dos_meses(svc, PASTA_SLA) if m == mes and ano in (None, a)]
+    pasta = {"id": max(achadas)[1]} if achadas else None
     if not pasta:
         return None, {}
     out = {}
@@ -65,7 +65,7 @@ def exportar(ano_mes):
     fim = f"{ano}-{mes:02d}-{calendar.monthrange(ano, mes)[1]:02d}"
     srm = SRM(log=log)
     SAIDA.mkdir(exist_ok=True)
-    pasta_mes, nomes = planilhas_do_mes(mes)
+    pasta_mes, nomes = planilhas_do_mes(mes, ano)
     log(f"{ano_mes}: pasta do mes {'encontrada' if pasta_mes else 'NAO encontrada'} - BDs: {', '.join(sorted(nomes)) or '-'}")
     resumos = []
     for grupo in GRUPOS_SLA:

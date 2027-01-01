@@ -54,7 +54,7 @@ def publicar(ano_mes):
     ano, mes = (int(x) for x in ano_mes.split("-"))
     svc = drive_api._svc()
     sessao = AuthorizedSession(svc._http.credentials)
-    pasta_mes, nomes = planilhas_do_mes(mes)
+    pasta_mes, nomes = planilhas_do_mes(mes, ano)
     novos = []
     for arq in sorted((DADOS / ano_mes).glob("BD_*.xlsx")):
         uf = arq.stem[3:]

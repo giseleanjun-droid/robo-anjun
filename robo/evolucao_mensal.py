@@ -255,7 +255,7 @@ def resumos(df, ano, mes, uf, fonte):
 # ---------------------------------------------------------------- Drive
 def _filhos(svc, pasta, q=""):
     r = svc.files().list(q=f"'{pasta}' in parents and trashed = false {q}", pageSize=200,
-                         fields="files(id,name,mimeType,modifiedTime)",
+                         fields="files(id,name,mimeType,modifiedTime,createdTime)",
                          supportsAllDrives=True, includeItemsFromAllDrives=True).execute()
     return r.get("files", [])
 
@@ -266,17 +266,35 @@ def ler_planilha(sessao, file_id):
     return pd.read_csv(io.BytesIO(r.content), dtype=str, keep_default_na=False, na_values=[""])
 
 
-def fontes_mensais(svc, pasta_sla):
-    """[(ano, mes, uf, file_id, modifiedTime)] das pastas '1. Janeiro' ... do ano atual."""
-    ano = dt.date.today().year
-    out = []
-    for p in _filhos(svc, pasta_sla, f"and mimeType = '{PASTA_MIME}'"):
+def pastas_dos_meses(svc, pasta_sla):
+    """[(ano, mes, id da pasta)] das pastas '1. Janeiro' ... '12. Dezembro'.
+    01/01/2027 (Gisele): os meses de cada ano ficam numa pasta com o ano no nome ("2026"); as soltas na raiz também valem.
+    Ano da solta = o de quando ela foi criada (pasta de dezembro criada em janeiro é do ano anterior)."""
+    def mes_de(p):
         m = re.match(r"\s*(\d{1,2})\s*\.", p["name"])
-        if not m or not 1 <= int(m.group(1)) <= 12:
+        return int(m.group(1)) if m and 1 <= int(m.group(1)) <= 12 else None
+    achadas = {}
+    for p in _filhos(svc, pasta_sla, f"and mimeType = '{PASTA_MIME}'"):
+        mes = mes_de(p)
+        if mes:
+            criada = p.get("createdTime") or dt.date.today().isoformat()
+            ano = int(criada[:4]) - (1 if mes > int(criada[5:7]) else 0)
+            achadas.setdefault((ano, mes), p["id"])
             continue
-        mes = int(m.group(1))
+        a = re.search(r"(?<!\d)(20\d{2})(?!\d)", p["name"])
+        if a:
+            for f in _filhos(svc, p["id"], f"and mimeType = '{PASTA_MIME}'"):
+                if mes_de(f):
+                    achadas[(int(a.group(1)), mes_de(f))] = f["id"]   # dentro da pasta do ano vale mais que a solta
+    return [(a, m, i) for (a, m), i in sorted(achadas.items())]
+
+
+def fontes_mensais(svc, pasta_sla):
+    """[(ano, mes, uf, file_id, modifiedTime)] dos BD_<UF> das pastas dos meses."""
+    out = []
+    for ano, mes, pid in pastas_dos_meses(svc, pasta_sla):
         grupos = {}   # BD_DF e BD_DF_2 (17/12: estado grande dividido pelo prazo) = o mesmo estado
-        for f in _filhos(svc, p["id"], f"and mimeType = '{PLANILHA_MIME}'"):
+        for f in _filhos(svc, pid, f"and mimeType = '{PLANILHA_MIME}'"):
             u = re.search(r"BD[_ -]?([A-Z]{2})(_2)?\s*$", f["name"])
             if u:
                 grupos.setdefault(u.group(1), []).append((bool(u.group(2)), f["id"], f["modifiedTime"]))
@@ -530,15 +548,21 @@ def publicar(pasta_sla, enviar, cache, novos, log=print):
         if len(t):
             t["ano"], t["mes"] = t["ano"].astype(int), t["mes"].astype(int)
         saida[aba] = t
-    ano = saida["MENSAL"]["ano"].max()
+    # 01/01/2027: aqui ficava só o ano mais novo; o 1º dado de 2027 apagou 2026 inteiro. Agora ficam os 2 últimos anos.
+    ano = int(saida["MENSAL"]["ano"].max()) if len(saida["MENSAL"]) else dt.date.today().year
+    perdidos = {(int(a), int(m)) for a, m in cache["MENSAL"][["ano", "mes"]].dropna().itertuples(index=False) if a >= ano - 1} - \
+               {(int(a), int(m)) for a, m in saida["MENSAL"][["ano", "mes"]].itertuples(index=False)} if "MENSAL" in cache else set()
+    if perdidos:
+        raise RuntimeError(f"a gravação apagaria meses que já existem ({sorted(perdidos)}): nada gravado")
     for aba in ("PERDAS", "PERDAS_DET", "PERDAS_ONDE"):   # lidas do cache como texto
         for c in ("qtd", "valor"):
             if c in saida[aba].columns:
                 saida[aba][c] = pd.to_numeric(saida[aba][c], errors="coerce").fillna(0)
     d = saida["PERDAS_DET"]
     if len(d):
-        saida["PERDAS_DET"] = d[d["mes"] > d[d["ano"] == ano]["mes"].max() - MESES_PDET]
-    saida = {aba: t[t["ano"] == ano].sort_values([c for c in ("mes", "uf", "base", "dia") if c in t.columns]) if len(t) else t
+        ym = d["ano"] * 12 + d["mes"]
+        saida["PERDAS_DET"] = d[ym > ym.max() - MESES_PDET]
+    saida = {aba: t[t["ano"] >= ano - 1].sort_values([c for c in ("ano", "mes", "uf", "base", "dia") if c in t.columns]) if len(t) else t
              for aba, t in saida.items()}
     t1 = tmpdir / "evolucao_dados.xlsx"
     with pd.ExcelWriter(t1) as xw:
@@ -546,12 +570,14 @@ def publicar(pasta_sla, enviar, cache, novos, log=print):
             saida[aba][cols].to_excel(xw, sheet_name=aba, index=False)
     enviar(t1, pasta_sla, NOME_DADOS)
     t2 = tmpdir / "evolucao_mensal.xlsx"
-    montar_xlsx(saida["MENSAL"], t2)
+    vis = saida["MENSAL"]   # a planilha visual tem colunas por mês: mostra um ano (janeiro em andamento ainda mostra o ano que fechou)
+    ano_vis = ano - 1 if dt.date.today().month == 1 and (vis["ano"] == ano - 1).any() else ano
+    montar_xlsx(vis[vis["ano"] == ano_vis], t2)
     enviar(t2, pasta_sla, NOME_VISUAL)
     t1.unlink(missing_ok=True)
     t2.unlink(missing_ok=True)
     log(f"   [EVOLUCAO] " + " · ".join(f"{a} {len(t)}" for a, t in saida.items())
-        + f" linhas (meses: {sorted(int(m) for m in saida['MENSAL']['mes'].unique())})")
+        + f" linhas (meses: {sorted({f'{int(a)}-{int(m):02d}' for a, m in saida['MENSAL'][['ano', 'mes']].itertuples(index=False)})})")
 
 
 def _reais(s):
@@ -588,16 +614,16 @@ def perdas_mes(df, ano, mes, fonte):
 def perdas_novas(svc, sessao, cache, log=print):
     """Refaz os meses cuja planilha de perdas mudou. O ano vem da data da determinacao."""
     t = cache["PERDAS"]
-    feitos = {int(m): str(f) for m, f in t[["mes", "fonte"]].itertuples(index=False)} if len(t) else {}
+    feitos = {str(f) for f in t["fonte"]} if len(t) else set()   # pela planilha (id + data), nao pelo numero do mes: ha 2 anos no cache
     t = cache["PERDAS_ONDE"]
-    f_onde = {int(m): str(f) for m, f in t[["mes", "fonte"]].itertuples(index=False)} if len(t) else {}
+    f_onde = {str(f) for f in t["fonte"]} if len(t) else set()
     novos = []
     for f in _filhos(svc, PASTA_PERDAS, f"and mimeType = '{PLANILHA_MIME}'"):
         m = re.match(r"\s*(\d+)\s*\.\s*Perdas_", f["name"])
         if not m:
             continue
         mes, fonte = int(m.group(1)), f"perdas:{f['id']}:{f['modifiedTime']}"
-        if feitos.get(mes) == fonte and f_onde.get(mes) == fonte:
+        if fonte in feitos and fonte in f_onde:
             continue
         log(f"   [EVOLUCAO] perdas de {MESES[mes - 1]}")
         df = ler_planilha(sessao, f["id"])
@@ -630,7 +656,11 @@ def atualizar(svc, sessao, pasta_sla, enviar, atuais=None, log=print):
             continue
         log(f"   [EVOLUCAO] {MESES[mes - 1]} {uf} (pasta do mes)")
         try:
-            novos.append(resumos(ler_varias(sessao, fid), ano, mes, uf, fonte))
+            bd = ler_varias(sessao, fid)
+            if not len(bd):   # planilha recém-criada, ainda vazia: não troca o mês por nada
+                log(f"   [EVOLUCAO] {MESES[mes - 1]} {uf}: planilha vazia, mantido o que já havia")
+                continue
+            novos.append(resumos(bd, ano, mes, uf, fonte))
         except Exception as e:
             log(f"   [EVOLUCAO] [AVISO] {MESES[mes - 1]} {uf}: nao consegui ler ({e})")
     # mes atual: resumos ja calculados pelo robo (atuais) ou lidos dos BD_<UF> da raiz
