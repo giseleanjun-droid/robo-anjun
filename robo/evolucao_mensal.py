@@ -271,6 +271,8 @@ def pastas_dos_meses(svc, pasta_sla):
     01/01/2027 (Gisele): os meses de cada ano ficam numa pasta com o ano no nome ("2026"); as soltas na raiz também valem.
     Ano da solta = o de quando ela foi criada (pasta de dezembro criada em janeiro é do ano anterior)."""
     def mes_de(p):
+        if re.search(r"(?<!\d)20\d{2}(?!\d)", p["name"]):   # "1. SLA_2026" é a pasta do ANO, não a de janeiro
+            return None
         m = re.match(r"\s*(\d{1,2})\s*\.", p["name"])
         return int(m.group(1)) if m and 1 <= int(m.group(1)) <= 12 else None
     achadas = {}
