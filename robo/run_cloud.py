@@ -101,11 +101,13 @@ PASTA_PERDAS = evolucao_mensal.PASTA_PERDAS   # "3. Controle de Perdas"
 DIAS_FECHAR_MES_PERDAS = 5   # até o dia 5 o mês anterior ainda é regravado
 
 
-def perdas_de_outro_ano(nome, ano):
-    """01/01/2027: "1. Perdas_Janeiro" não tem o ano no nome; sem isto, janeiro/2027 apagaria janeiro/2026. Vale o ano em que foi criada."""
+def pasta_das_perdas(ano, mes):
+    """(pasta, nome) da planilha de perdas daquele mês e ano, ou (None, None). O nome não tem o ano: janeiro/2027 não pode apagar janeiro/2026."""
     import drive_api
-    f = [x for x in evolucao_mensal._filhos(drive_api._svc(), PASTA_PERDAS, f"and name = '{nome}'")]
-    return bool(f) and max(int(x["createdTime"][:4]) for x in f) < ano
+    for f in evolucao_mensal.planilhas_perdas(drive_api._svc()):
+        if (f["ano"], f["mes"]) == (ano, mes):
+            return f["pasta"], f["name"]
+    return None, None
 
 
 def salvar_perdas_mes(srm):
@@ -120,11 +122,12 @@ def salvar_perdas_mes(srm):
         nome = f"{ini.month}. Perdas_{evolucao_mensal.MESES[ini.month - 1]}"
         arq = Path(TEMP) / f"PERDAS_{ini:%Y_%m}.xlsx"
         try:
-            if perdas_de_outro_ano(nome, ini.year):
-                log(f"[AVISO] {nome}: a planilha da pasta é de outro ano - mantida como está (crie a de {ini.year} para eu gravar)")
+            pasta, na_pasta = pasta_das_perdas(ini.year, ini.month)
+            if not pasta:
+                log(f"[AVISO] {nome}: não há planilha de {ini.year} na pasta de perdas - crie uma vazia com esse nome para eu gravar")
                 continue
             if srm.exportar_perdas(ini.isoformat(), fim.isoformat(), arq) is True:
-                atualizar_planilha(arq, PASTA_PERDAS, nome)
+                atualizar_planilha(arq, pasta, na_pasta)
                 log(f"OK {nome}: gravado na pasta de Controle de Perdas")
             else:
                 log(f"   {nome}: SRM sem perdas no período")

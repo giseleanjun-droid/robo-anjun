@@ -289,6 +289,27 @@ def pastas_dos_meses(svc, pasta_sla):
     return [(a, m, i) for (a, m), i in sorted(achadas.items())]
 
 
+def planilhas_perdas(svc):
+    """Planilhas "N. Perdas_Mês" com mes, ano e pasta. 01/01/2027: a Gisele guardou as de 2026 em "1. Perdas_2026"; as soltas também valem.
+    Ano da solta = o de quando foi criada (a de dezembro criada em janeiro é do ano anterior)."""
+    def le(pasta, ano=None):
+        out = []
+        for f in _filhos(svc, pasta, f"and mimeType = '{PLANILHA_MIME}'"):
+            m = re.match(r"\s*(\d+)\s*\.\s*Perdas_", f["name"])
+            if m and 1 <= int(m.group(1)) <= 12:
+                mes, c = int(m.group(1)), f["createdTime"]
+                out.append({**f, "mes": mes, "pasta": pasta, "ano": ano or int(c[:4]) - (1 if mes > int(c[5:7]) else 0)})
+        return out
+    achadas = le(PASTA_PERDAS)
+    for p in _filhos(svc, PASTA_PERDAS, f"and mimeType = '{PASTA_MIME}'"):
+        a = re.search(r"(?<!\d)(20\d{2})(?!\d)", p["name"])
+        if a:
+            do_ano = le(p["id"], int(a.group(1)))
+            tem = {(f["ano"], f["mes"]) for f in do_ano}
+            achadas = [f for f in achadas if (f["ano"], f["mes"]) not in tem] + do_ano   # dentro da pasta do ano vale mais que a solta
+    return achadas
+
+
 def fontes_mensais(svc, pasta_sla):
     """[(ano, mes, uf, file_id, modifiedTime)] dos BD_<UF> das pastas dos meses."""
     out = []
@@ -618,11 +639,8 @@ def perdas_novas(svc, sessao, cache, log=print):
     t = cache["PERDAS_ONDE"]
     f_onde = {str(f) for f in t["fonte"]} if len(t) else set()
     novos = []
-    for f in _filhos(svc, PASTA_PERDAS, f"and mimeType = '{PLANILHA_MIME}'"):
-        m = re.match(r"\s*(\d+)\s*\.\s*Perdas_", f["name"])
-        if not m:
-            continue
-        mes, fonte = int(m.group(1)), f"perdas:{f['id']}:{f['modifiedTime']}"
+    for f in planilhas_perdas(svc):
+        mes, fonte = f["mes"], f"perdas:{f['id']}:{f['modifiedTime']}"
         if fonte in feitos and fonte in f_onde:
             continue
         log(f"   [EVOLUCAO] perdas de {MESES[mes - 1]}")

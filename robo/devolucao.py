@@ -326,11 +326,11 @@ def perdas_lancadas(svc):
     """AJs com perda lançada no Controle de Perdas do mês atual e do anterior (pasta "3. Controle de Perdas")."""
     import evolucao_mensal as ev
     hoje = dt.date.today()
-    meses = {hoje.month, (hoje.replace(day=1) - dt.timedelta(days=1)).month}
+    ant = hoje.replace(day=1) - dt.timedelta(days=1)
+    meses = {(hoje.year, hoje.month), (ant.year, ant.month)}
     out = set()
-    for f in ev._filhos(svc, ev.PASTA_PERDAS, f"and mimeType = '{PLANILHA}'"):
-        m = re.match(r"\s*(\d+)\s*\.\s*Perdas_", f["name"])
-        if m and int(m.group(1)) in meses:
+    for f in ev.planilhas_perdas(svc):
+        if (f["ano"], f["mes"]) in meses:
             x = pd.read_excel(io.BytesIO(exportar_xlsx(svc, f["id"])), dtype=str)
             out |= set(ev._col(x, "numerodowaybill").dropna().astype(str).str.strip())
     return out
