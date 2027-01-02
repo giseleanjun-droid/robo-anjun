@@ -344,6 +344,35 @@ def _achar(svc, pasta, nome):
     return f[0]["id"] if f else None
 
 
+# ---------------------------------------------------------------- dash de Perdas
+def perdas_para_dash(t, ano):
+    """01/01/2027: a dash de Perdas lê um arquivo por ano (_PERDAS_ANO_2026.json, _PERDAS_ANO_2027.json...), com o seletor de ano na tela."""
+    u = t[t["ano"] == ano]
+    return {"ano": int(ano), "atualizadoEm": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "registros": [[int(m), uf, b, "", tp, "Não informado" if mo in ("", "Sem motorista") else mo, int(q), round(float(v), 2)]
+                          for m, uf, b, tp, mo, q, v in u[["mes", "uf", "base", "tipo", "motorista", "qtd", "valor"]].fillna("").itertuples(index=False)]}
+
+
+def gravar_perdas_dash(pasta_sla, t, log=print):
+    """Só atualiza arquivo que já existe (o Despertador cria o de cada ano). Nunca derruba a rodada."""
+    try:
+        import io
+        import json
+        import drive_api
+        from googleapiclient.http import MediaIoBaseUpload
+        svc = drive_api._svc()
+        for f in _filhos(svc, pasta_sla, "and name contains '_PERDAS_ANO_'"):
+            m = re.fullmatch(r"_PERDAS_ANO_(20\d{2})\.json", f["name"])
+            if not m or (not (t["ano"] == int(m.group(1))).any() and int(m.group(1)) < dt.date.today().year):
+                continue   # ano que já saiu do cache: fica como está
+            o = perdas_para_dash(t, int(m.group(1)))
+            c = io.BytesIO(json.dumps(o, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+            svc.files().update(fileId=f["id"], media_body=MediaIoBaseUpload(c, mimetype="application/json"), supportsAllDrives=True).execute()
+            log(f"   [PERDAS] {f['name']}: {len(o['registros'])} linhas")
+    except Exception as e:
+        log(f"   [PERDAS] [AVISO] dash de perdas nao atualizada ({str(e)[:120]})")
+
+
 # ---------------------------------------------------------------- planilha visual
 def montar_xlsx(dados, caminho):
     from openpyxl import Workbook
@@ -592,6 +621,7 @@ def publicar(pasta_sla, enviar, cache, novos, log=print):
         for aba, cols in ABAS.items():   # MENSAL primeiro: o Apps Script le a 1a aba
             saida[aba][cols].to_excel(xw, sheet_name=aba, index=False)
     enviar(t1, pasta_sla, NOME_DADOS)
+    gravar_perdas_dash(pasta_sla, saida["PERDAS"], log)
     t2 = tmpdir / "evolucao_mensal.xlsx"
     vis = saida["MENSAL"]   # a planilha visual tem colunas por mês: mostra um ano (janeiro em andamento ainda mostra o ano que fechou)
     ano_vis = ano - 1 if dt.date.today().month == 1 and (vis["ano"] == ano - 1).any() else ano

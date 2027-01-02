@@ -166,7 +166,17 @@ def main():
         D["lidos"][x] = 2 if (hoje - dt.date.fromisoformat(x)).days >= 4 else 1
     D.update(gerado=agora.strftime("%d/%m/%Y %H:%M"), c=["dia", "base", "embarcador", "prazo", "no_prazo", "hub_vencido", "base_vencida", "nao_saiu", "insucesso", "entregue_atraso", "devolucao", "aberto"])
     corpo = io.BytesIO(json.dumps(D, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
-    svc.files().update(fileId=f[0]["id"], media_body=MediaIoBaseUpload(corpo, mimetype="application/json"), supportsAllDrives=True).execute()
+    # 01/01: as exportações levam ~25 min e a conexão aberta no começo já caiu ("Broken pipe"): grava com conexão nova, até 3 vezes
+    for vez in range(3):
+        try:
+            corpo.seek(0)
+            H.drive().files().update(fileId=f[0]["id"], media_body=MediaIoBaseUpload(corpo, mimetype="application/json"), supportsAllDrives=True).execute()
+            break
+        except Exception as ex:
+            H.log(f"gravação {vez + 1} de 3 falhou: {str(ex)[:100]}")
+            if vez == 2:
+                raise
+            time.sleep(10)
     H.log(f"{ARQ} gravado: {len(ok)} dia(s) novos, {len(D['lidos'])} no total, {corpo.getbuffer().nbytes // 1024} KB")
 
 
