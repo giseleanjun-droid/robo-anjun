@@ -42,7 +42,7 @@ def _tiktok_vermelho(ws, cols, n):
 def _cor_sla(v):
     if v is None or (isinstance(v, float) and np.isnan(v)):
         return CINZA
-    return VERDE if v >= 0.98 else (AMARELO if v >= 0.8 else VERMELHO)
+    return VERDE if v >= 0.95 else (AMARELO if v >= 0.8 else VERMELHO)
 
 
 def _pct(v):
@@ -145,7 +145,7 @@ def aba_sla_resultados(wb, base, S, carimbo):
         else:
             linhas.append([rot] + [g(c, x) or None for x in dias])
     ini = lin + 2
-    cab = ["DIA A DIA (Meta 98%)"] + [f"{x:02d}/{S.get('ref', S['hoje']).month:02d}" for x in dias]
+    cab = ["DIA A DIA (Meta 95%)"] + [f"{x:02d}/{S.get('ref', S['hoje']).month:02d}" for x in dias]
     lin = _bloco(ws, lin, "Dia a dia performance SLA 🚀", cab, linhas)
     for i in range(ini, ini + n_pct):
         for j in range(2, len(dias) + 2):

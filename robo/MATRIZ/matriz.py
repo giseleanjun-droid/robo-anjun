@@ -80,9 +80,9 @@ def _escrever(ws, df, linha_cab=2, cor=ESCURO, formatos=None, larguras=None, fil
 
 
 def _semaforo(ws, rng):
-    """Verde >= 98% · amarelo 80-98% · vermelho < 80% (igual aplicarSemaforo)."""
-    ws.conditional_formatting.add(rng, CellIsRule(operator="greaterThanOrEqual", formula=["0.98"], fill=FILL(VERDE)))
-    ws.conditional_formatting.add(rng, CellIsRule(operator="between", formula=["0.8", "0.97999"], fill=FILL(AMARELO)))
+    """Verde >= 95% · amarelo 80-95% · vermelho < 80% (igual aplicarSemaforo)."""
+    ws.conditional_formatting.add(rng, CellIsRule(operator="greaterThanOrEqual", formula=["0.95"], fill=FILL(VERDE)))
+    ws.conditional_formatting.add(rng, CellIsRule(operator="between", formula=["0.8", "0.94999"], fill=FILL(AMARELO)))
     ws.conditional_formatting.add(rng, CellIsRule(operator="lessThan", formula=["0.8"], fill=FILL(VERMELHO)))
 
 
@@ -162,7 +162,7 @@ def aba_resumo_estados(wb, S, B, carimbo):
 
 def aba_sla_bases(wb, S, carimbo):
     ws = wb.create_sheet("📈 SLA POR BASE")
-    _titulo(ws, "📈 SLA POR BASE — mês até ontem, sem pedidos criados (Meta 98%)", carimbo)
+    _titulo(ws, "📈 SLA POR BASE — mês até ontem, sem pedidos criados (Meta 95%)", carimbo)
     b = S["bases"].copy()
     eb = S["emb_base"].set_index(["base", "emb"])
     def e(base, emb, k):
@@ -197,7 +197,7 @@ def aba_sla_bases(wb, S, carimbo):
 def aba_sla_diario(wb, S, carimbo):
     ws = wb.create_sheet("📅 SLA DIA A DIA")
     hoje = S.get("ref", S["hoje"])   # dia 1: mostra o mês que fechou
-    _titulo(ws, f"📅 DIA A DIA — performance SLA {hoje:%m/%Y} (Meta 98%)", carimbo)
+    _titulo(ws, f"📅 DIA A DIA — performance SLA {hoje:%m/%Y} (Meta 95%)", carimbo)
     d = S["diario"].copy()
     if d.empty:
         return

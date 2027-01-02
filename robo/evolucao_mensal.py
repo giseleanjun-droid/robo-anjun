@@ -391,8 +391,8 @@ def montar_xlsx(dados, caminho):
     verde, amarelo, vermelho = (PatternFill("solid", fgColor=c) for c in ("D9EAD3", "FFF2CC", "F4CCCC"))
 
     def semaforo(ws, rng):
-        ws.conditional_formatting.add(rng, CellIsRule(operator="greaterThanOrEqual", formula=["0.98"], fill=verde))
-        ws.conditional_formatting.add(rng, CellIsRule(operator="between", formula=["0.85", "0.9799"], fill=amarelo))
+        ws.conditional_formatting.add(rng, CellIsRule(operator="greaterThanOrEqual", formula=["0.95"], fill=verde))
+        ws.conditional_formatting.add(rng, CellIsRule(operator="between", formula=["0.85", "0.9499"], fill=amarelo))
         ws.conditional_formatting.add(rng, CellIsRule(operator="lessThan", formula=["0.85"], fill=vermelho))
 
     def bloco(ws, linha, titulo, chaves, tab, num, den, fmt):
@@ -427,7 +427,7 @@ def montar_xlsx(dados, caminho):
     est = {c: t2.groupby(["uf", "mes"])[c].sum().to_dict() for c in NUM}
     ufs = sorted(d["uf"].unique()) + ["REGIONAL"]
     tab = pd.DataFrame(index=pd.Index([], name="ESTADO"))
-    ws.cell(1, 1, f"EVOLUÇÃO MENSAL {d['ano'].max()} — atualizado {dt.datetime.now():%d/%m/%Y %H:%M} · meta 98%").font = Font(bold=True, size=14)
+    ws.cell(1, 1, f"EVOLUÇÃO MENSAL {d['ano'].max()} — atualizado {dt.datetime.now():%d/%m/%Y %H:%M} · meta 95%").font = Font(bold=True, size=14)
     linha = 3
     linha, ini_sla = bloco(ws, linha, "SLA ANJUN %", ufs, tab, est["no_prazo"], est["pacotes"], "0.0%")
     linha, _ = bloco(ws, linha, "SLA BASE %", ufs, tab, est["no_prazo_base"], est["pacotes_base"], "0.0%")
@@ -454,7 +454,7 @@ def montar_xlsx(dados, caminho):
     uf_base = d.groupby("base")["uf"].first()
     vol = d.groupby("base")["pacotes"].sum()
     bases = sorted(uf_base.index, key=lambda b: (uf_base[b], -vol.get(b, 0)))
-    wb2.cell(1, 1, "SLA ANJUN % POR BASE (meta 98%) — clique no filtro da coluna A para escolher o estado").font = Font(bold=True, size=12)
+    wb2.cell(1, 1, "SLA ANJUN % POR BASE (meta 95%) — clique no filtro da coluna A para escolher o estado").font = Font(bold=True, size=12)
     cab = ["BASE", "UF"] + rot + ["ANO", "Δ ÚLT. MÊS", "PACOTES ANO"]
     for j, v in enumerate(cab, 1):
         c = wb2.cell(3, j, v)
